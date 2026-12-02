@@ -34,7 +34,7 @@
 | D1 | gozd 真管道 | ✅ | `gau-host::pipe` + goz-core 帧协议 |
 | D2 | Folders/Filters/Bookmarks/Preview | ✅ | CSV 模型 + view 页 + Preview 栏 |
 | D3 | Settings 完整 | ✅ | theme/locale/source/hotkey/backdrop |
-| V1 | Windows 实机截图进 README | 🟡 | 高保真 HTML mock → PNG；真 Win 窗截图需 Windows runner |
+| V1 | Windows 实机截图进 README | 🟡 | README 已挂云端 Chrome 实拍 mock；真 Win GPUI 窗待本机替换 |
 | X1 | vendored gpui-pre / gpui-kit 0.10 | ⏸ | 可选；与 CVAU 同策略暂用公开 gpui 0.2.2 |
 | X2 | ChartLayer / tiny-skia | ⏸ | 搜索产品无实时曲线主路径 |
 

@@ -12,9 +12,9 @@
 
 ## 截图
 
-![goz-gui Argus light](docs/screenshots/latest.png)
+![goz-gui Argus light · 云端截图](docs/screenshots/latest.png)
 
-> Argus light 令牌 · caption · 真输入搜索框 · 侧栏 · 虚拟结果表 + 滚动条 · Preview · tip（无投影）。数据源：stub / gozd 管道（`\\.\pipe\goz-v1`）。
+> 云端环境 Chrome 实拍（`docs/screenshots/mock.html`）：Argus light · caption · 搜索框 · 侧栏图标 · 虚拟结果表 + 滚动条 · Preview · tip（无投影）。Windows 真 GPUI 窗截图可在本机 `cargo run -p gau-shell -- --stub` 后替换同路径文件。
 
 ## 已锁定
 
