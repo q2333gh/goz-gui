@@ -100,6 +100,8 @@ pub struct UiSnapshot {
     pub indexing: bool,
     pub last_error: Option<String>,
     pub search_ms: u64,
+    pub match_case: bool,
+    pub match_path: bool,
 }
 
 impl Default for UiSnapshot {
@@ -118,6 +120,8 @@ impl Default for UiSnapshot {
             indexing: false,
             last_error: None,
             search_ms: 0,
+            match_case: false,
+            match_path: false,
         }
     }
 }
@@ -296,6 +300,8 @@ struct HostInner {
     pending_query: String,
     last_search_at: Instant,
     dirty_query: bool,
+    match_case: bool,
+    match_path: bool,
 }
 
 /// 宿主。
@@ -308,7 +314,7 @@ impl Host {
     pub fn with_config(cfg: HostConfig) -> Self {
         let active = resolve_active(cfg.data_source);
         // 空查询也给 stub 示范行，便于首屏有表。
-        let (rows, ms) = stub_search("");
+        let (rows, ms) = stub_search("", false, false);
         let match_count = rows.len() as u64;
         let snap = UiSnapshot {
             configured_source: cfg.data_source,
@@ -328,6 +334,8 @@ impl Host {
                 pending_query: String::new(),
                 last_search_at: Instant::now(),
                 dirty_query: false,
+                match_case: false,
+                match_path: false,
             })),
         }
     }
@@ -349,6 +357,19 @@ impl Host {
         g.dirty_query = true;
         g.last_search_at = Instant::now();
         g.snap.query = q.to_string();
+    }
+
+    pub fn set_match_options(&self, match_case: bool, match_path: bool) {
+        let mut g = self.inner.lock().expect("host");
+        if g.match_case == match_case && g.match_path == match_path {
+            return;
+        }
+        g.match_case = match_case;
+        g.match_path = match_path;
+        g.snap.match_case = match_case;
+        g.snap.match_path = match_path;
+        g.dirty_query = true;
+        g.last_search_at = Instant::now();
     }
 
     pub fn set_sort(&self, col: SortColumn) {
@@ -396,17 +417,19 @@ impl Host {
         if g.dirty_query && g.last_search_at.elapsed() >= Duration::from_millis(80) {
             let q = g.pending_query.clone();
             let source = g.snap.active_source;
+            let match_case = g.match_case;
+            let match_path = g.match_path;
             let started = Instant::now();
             let rows = match source {
-                DataSourceKind::Gozd => search_gozd(&q).unwrap_or_else(|e| {
+                DataSourceKind::Gozd => search_gozd(&q, match_case).unwrap_or_else(|e| {
                     g.snap.last_error = Some(e);
                     g.snap.active_source = DataSourceKind::Stub;
                     g.snap.source_detail = "fallback-stub · gozd unavailable".into();
                     g.snap.gozd_ready = false;
                     out.status_changed = true;
-                    stub_search(&q).0
+                    stub_search(&q, match_case, match_path).0
                 }),
-                _ => stub_search(&q).0,
+                _ => stub_search(&q, match_case, match_path).0,
             };
             g.snap.search_ms = started.elapsed().as_millis() as u64;
             g.snap.results = rows;
@@ -464,11 +487,11 @@ fn try_probe_gozd() -> Option<(DataSourceKind, String)> {
     pipe::probe().map(|d| (DataSourceKind::Gozd, d))
 }
 
-fn search_gozd(query: &str) -> Result<Vec<ResultRow>, String> {
-    pipe::search(query)
+fn search_gozd(query: &str, match_case: bool) -> Result<Vec<ResultRow>, String> {
+    pipe::search_with_options(query, match_case)
 }
 
-fn stub_search(query: &str) -> (Vec<ResultRow>, u64) {
+fn stub_search(query: &str, match_case: bool, match_path: bool) -> (Vec<ResultRow>, u64) {
     let started = Instant::now();
     let corpus: &[(&str, &str, u64, u64, bool)] = &[
         (
@@ -545,20 +568,119 @@ fn stub_search(query: &str) -> (Vec<ResultRow>, u64) {
         (
             "tables.rs",
             r"C:\code\goz-gui\crates\gau-ui\src\tables.rs",
-            3_030,
+            12_030,
             1_730_001_100_000,
             false,
         ),
+        (
+            "view.rs",
+            r"C:\code\goz-gui\crates\gau-ui\src\view.rs",
+            45_000,
+            1_730_001_200_000,
+            false,
+        ),
+        (
+            "pipe.rs",
+            r"C:\code\goz-gui\crates\gau-host\src\pipe.rs",
+            13_000,
+            1_730_001_300_000,
+            false,
+        ),
+        (
+            "demo.mp3",
+            r"C:\Music\demo.mp3",
+            4_200_000,
+            1_730_001_400_000,
+            false,
+        ),
+        (
+            "shot.png",
+            r"C:\Pictures\shot.png",
+            880_000,
+            1_730_001_500_000,
+            false,
+        ),
+        (
+            "clip.mp4",
+            r"C:\Videos\clip.mp4",
+            50_000_000,
+            1_730_001_600_000,
+            false,
+        ),
+        (
+            "archive.zip",
+            r"C:\Downloads\archive.zip",
+            2_200_000,
+            1_730_001_700_000,
+            false,
+        ),
+        (
+            "resources",
+            r"C:\code\goz-gui\resources",
+            0,
+            1_730_001_800_000,
+            true,
+        ),
+        (
+            "windows-screenshot.yml",
+            r"C:\code\goz-gui\.github\workflows\windows-screenshot.yml",
+            4_600,
+            1_730_001_900_000,
+            false,
+        ),
     ];
-    let q = query.trim().to_ascii_lowercase();
+    let raw = query.trim();
+    let mut folder_only = false;
+    let mut exts: Vec<String> = Vec::new();
+    let mut terms: Vec<String> = Vec::new();
+    for tok in raw.split_whitespace() {
+        if tok.eq_ignore_ascii_case("folder:") {
+            folder_only = true;
+        } else if let Some(rest) = tok
+            .strip_prefix("ext:")
+            .or_else(|| tok.strip_prefix("EXT:"))
+        {
+            for e in rest.split(';') {
+                if !e.is_empty() {
+                    exts.push(e.to_ascii_lowercase());
+                }
+            }
+        } else {
+            terms.push(tok.to_string());
+        }
+    }
     let mut rows: Vec<ResultRow> = corpus
         .iter()
-        .filter(|(name, path, ..)| {
-            if q.is_empty() {
-                true
-            } else {
-                name.to_ascii_lowercase().contains(&q) || path.to_ascii_lowercase().contains(&q)
+        .filter(|(name, path, _, _, is_dir)| {
+            if folder_only && !*is_dir {
+                return false;
             }
+            if !exts.is_empty() {
+                let lower = name.to_ascii_lowercase();
+                let ok = exts.iter().any(|e| lower.ends_with(&format!(".{e}")));
+                if !ok {
+                    return false;
+                }
+            }
+            if terms.is_empty() {
+                return true;
+            }
+            terms.iter().all(|t| {
+                let (hay_name, hay_path, needle) = if match_case {
+                    ((*name).to_string(), (*path).to_string(), t.clone())
+                } else {
+                    (
+                        name.to_ascii_lowercase(),
+                        path.to_ascii_lowercase(),
+                        t.to_ascii_lowercase(),
+                    )
+                };
+                if match_path {
+                    hay_path.contains(&needle) || hay_name.contains(&needle)
+                } else {
+                    hay_name.contains(&needle)
+                }
+            })
         })
         .map(|(name, path, size, modified_ms, is_dir)| ResultRow {
             name: (*name).into(),
@@ -569,9 +691,9 @@ fn stub_search(query: &str) -> (Vec<ResultRow>, u64) {
         })
         .collect();
     // 空查询时复制几页，模拟虚拟表压力。
-    if q.is_empty() && rows.len() < 64 {
+    if raw.is_empty() && rows.len() < 80 {
         let base = rows.clone();
-        for i in 1..6 {
+        for i in 1..5 {
             for r in &base {
                 rows.push(ResultRow {
                     name: format!("{}~{i}", r.name),
@@ -609,6 +731,30 @@ fn sort_rows(rows: &mut [ResultRow], sort: SortColumn, desc: bool) {
     });
 }
 
+/// Unix ms → `YYYY-MM-DD HH:MM`（UTC 分解，避免额外时间库）。
+pub fn format_modified_ms(ms: u64) -> String {
+    if ms == 0 {
+        return String::new();
+    }
+    let secs = (ms / 1000) as i64;
+    const DAY: i64 = 86_400;
+    let days = secs.div_euclid(DAY);
+    let tod = secs.rem_euclid(DAY);
+    let hour = tod / 3600;
+    let min = (tod % 3600) / 60;
+    let z = days + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = (z - era * 146_097) as u64;
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146_096) / 365;
+    let y = yoe as i64 + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let y = if m <= 2 { y + 1 } else { y };
+    format!("{y:04}-{m:02}-{d:02} {hour:02}:{min:02}")
+}
+
 /// 人类可读尺寸。
 pub fn format_size(bytes: u64) -> String {
     const KB: f64 = 1024.0;
@@ -638,7 +784,7 @@ mod tests {
 
     #[test]
     fn stub_filters_by_query() {
-        let (rows, _) = stub_search("theme");
+        let (rows, _) = stub_search("theme", false, false);
         assert!(!rows.is_empty());
         assert!(rows.iter().all(|r| {
             r.name.to_ascii_lowercase().contains("theme")

@@ -41,7 +41,7 @@ CI：`.github/workflows/ci.yml`（Linux headless + Windows clippy/test/build）�
 - 勿编辑 `legacy/` 作为功能真源；只读对照。勿改 `target/`、生成物。
 - 勿提交密钥 / 真实 `.env`。
 - 不整仓抄 Argus / 不默认 vendor `gpui-pre`；搬 theme · regions · tables · Desktop 分层与 UX（见计划文档）。
-- 结果表密度：`resources/theme.json` → `resultRowHeight` **16**（Everything 式紧密行）；改密度须连带 mock + README 截图。
+- 结果表密度：`resources/theme.json` → `resultRowHeight` **12**（Everything 式紧密行）；改密度须连带 mock + README 截图。
 - 改其他 crate 前先读该路径的 nested `AGENTS.md`（若有）。
 
 ## Deeper context

@@ -80,10 +80,11 @@ impl ColumnDef {
 /// 搜索结果默认列。
 pub fn search_columns() -> Vec<ColumnDef> {
     vec![
-        ColumnDef::flex_col("name", "Name", 220.0, 80.0),
-        ColumnDef::flex_col("path", "Path", 360.0, 120.0),
-        ColumnDef::fixed("size", "Size", 96.0, 64.0),
-        ColumnDef::fixed("modified", "Date Modified", 148.0, 100.0),
+        ColumnDef::flex_col("name", "Name", 200.0, 72.0),
+        ColumnDef::fixed("ext", "Extension", 64.0, 48.0),
+        ColumnDef::flex_col("path", "Path", 320.0, 100.0),
+        ColumnDef::fixed("size", "Size", 72.0, 48.0),
+        ColumnDef::fixed("modified", "Date Modified", 120.0, 90.0),
     ]
 }
 
@@ -466,6 +467,6 @@ mod tests {
     fn virtual_table_resize_column_clamps() {
         let mut st = VirtualTableState::default();
         let w = st.resize_column("name", 10.0).expect("name col");
-        assert!(w >= 80.0);
+        assert!(w >= 72.0);
     }
 }

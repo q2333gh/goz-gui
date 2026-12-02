@@ -32,8 +32,11 @@
 | P2 | 全局热键 | 🟡 | `HotkeyConfig` + Settings；RegisterHotKey 待 OS 挂接 |
 | P3 | a11y 文字上报 | ✅ | `A11yAnnouncer` |
 | D1 | gozd 真管道 | ✅ | `gau-host::pipe` + goz-core 帧协议 |
-| D2 | Folders/Filters/Bookmarks/Preview | ✅ | CSV 模型 + view 页 + Preview 栏 |
+| D2 | Folders/Filters/Bookmarks/Preview | ✅ | CSV + 左侧停靠（与结果表并存）+ Preview |
 | D3 | Settings 完整 | ✅ | theme/locale/source/hotkey/backdrop |
+| D4 | 菜单栏 / Match Case·Path / 筛选栏 / 历史 | ✅ | `SearchChrome` + view menu/toolbar |
+| D5 | Date Modified 列 + 结果右键菜单 | ✅ | Open/Open Path/Copy/Properties |
+| D6 | 状态栏指示器 + Details/Thumbs | ✅ | Case/Path/Filter + 选中尺寸/日期 |
 | V1 | Windows 实机截图进 README | 🟡 | README 已挂云端 Chrome 实拍 mock；真 Win GPUI 窗待本机替换 |
 | X1 | vendored gpui-pre / gpui-kit 0.10 | ⏸ | 可选；与 CVAU 同策略暂用公开 gpui 0.2.2 |
 | X2 | ChartLayer / tiny-skia | ⏸ | 搜索产品无实时曲线主路径 |

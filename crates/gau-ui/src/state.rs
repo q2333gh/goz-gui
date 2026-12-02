@@ -6,6 +6,9 @@ use gau_host::{config_dir, settings_path, Host, SortColumn, UiSnapshot};
 
 use crate::a11y::A11yAnnouncer;
 use crate::caption::CaptionLayout;
+use crate::chrome::{
+    activate_path, LeftDock, ResultAction, ResultsView, SearchChrome, BUILTIN_FILTERS,
+};
 use crate::dialogs::DialogHost;
 use crate::flyout::FlyoutHost;
 use crate::i18n::{t, Locale, LocalePref};
@@ -46,6 +49,7 @@ pub struct AppState {
     pub a11y: A11yAnnouncer,
     pub selected: Option<usize>,
     pub status: String,
+    pub search_chrome: SearchChrome,
     /// 兼容 Windows view：解析后的界面是否中文。
     pub zh: bool,
 }
@@ -94,6 +98,7 @@ impl AppState {
             results_table,
             selected: None,
             status: "ready".into(),
+            search_chrome: SearchChrome::default(),
             zh,
         }
     }
@@ -107,14 +112,51 @@ impl AppState {
     }
 
     pub fn navigate(&mut self, page: Page) {
-        if self.page == page {
-            return;
+        // Everything 式：Folders/Filters/Bookmarks 为左侧停靠，结果表始终可见。
+        match page {
+            Page::Search => {
+                self.search_chrome.left_dock = LeftDock::None;
+                self.page = Page::Search;
+            }
+            Page::Folders => {
+                self.search_chrome.left_dock = if self.search_chrome.left_dock == LeftDock::Folders
+                {
+                    LeftDock::None
+                } else {
+                    LeftDock::Folders
+                };
+                self.page = Page::Search;
+            }
+            Page::Filters => {
+                self.search_chrome.left_dock = if self.search_chrome.left_dock == LeftDock::Filters
+                {
+                    LeftDock::None
+                } else {
+                    LeftDock::Filters
+                };
+                self.page = Page::Search;
+            }
+            Page::Bookmarks => {
+                self.search_chrome.left_dock =
+                    if self.search_chrome.left_dock == LeftDock::Bookmarks {
+                        LeftDock::None
+                    } else {
+                        LeftDock::Bookmarks
+                    };
+                self.page = Page::Search;
+            }
+            Page::Settings => {
+                self.page = Page::Settings;
+            }
         }
-        self.page = page;
-        self.presence.navigate(page);
-        self.a11y.announce_page(page, self.zh);
+        self.presence.navigate(self.page);
+        self.a11y.announce_page(self.page, self.zh);
         self.regions.apply_navigate();
-        self.status = format!("page · {}", page.id());
+        self.status = format!(
+            "page · {} · dock={:?}",
+            self.page.id(),
+            self.search_chrome.left_dock
+        );
     }
 
     pub fn cycle_theme(&mut self) {
@@ -220,24 +262,163 @@ impl AppState {
     pub fn submit_query(&mut self, q: &str) {
         self.draft_query = q.to_string();
         self.search.set_text(q);
-        self.host.set_query(q);
+        self.search_chrome.push_history(q);
+        self.resync_search();
         self.regions.invalidate(RegionKind::Toolbar, "edit");
         self.apply_host_tick();
+    }
+
+    fn effective_query(&self) -> String {
+        self.search_chrome.compose_query(&self.search.text)
+    }
+
+    pub fn resync_search(&mut self) {
+        self.host
+            .set_match_options(self.search_chrome.match_case, self.search_chrome.match_path);
+        self.host.set_query(&self.effective_query());
     }
 
     /// 键入搜索（真输入路径；对齐 Input 缓冲）。
     pub fn type_search_char(&mut self, ch: char) {
         self.search.insert_char(ch);
         self.draft_query = self.search.text.clone();
-        self.host.set_query(&self.search.text);
+        self.resync_search();
         self.regions.invalidate(RegionKind::Toolbar, "type");
     }
 
     pub fn search_backspace(&mut self) {
         self.search.backspace();
         self.draft_query = self.search.text.clone();
-        self.host.set_query(&self.search.text);
+        self.resync_search();
         self.regions.invalidate(RegionKind::Toolbar, "backspace");
+    }
+
+    pub fn clear_search(&mut self) {
+        self.search.set_text("");
+        self.draft_query.clear();
+        self.resync_search();
+        self.regions.invalidate(RegionKind::Toolbar, "clear");
+        self.apply_host_tick();
+    }
+
+    pub fn toggle_match_case(&mut self) {
+        self.search_chrome.match_case = !self.search_chrome.match_case;
+        self.resync_search();
+        self.regions.invalidate(RegionKind::Toolbar, "case");
+        self.regions.invalidate(RegionKind::Status, "case");
+        self.apply_host_tick();
+    }
+
+    pub fn toggle_match_path(&mut self) {
+        self.search_chrome.match_path = !self.search_chrome.match_path;
+        self.resync_search();
+        self.regions.invalidate(RegionKind::Toolbar, "path");
+        self.regions.invalidate(RegionKind::Status, "path");
+        self.apply_host_tick();
+    }
+
+    pub fn set_filter_idx(&mut self, idx: usize) {
+        if idx >= BUILTIN_FILTERS.len() {
+            return;
+        }
+        self.search_chrome.filter_idx = idx;
+        self.resync_search();
+        self.regions.invalidate(RegionKind::Toolbar, "filter");
+        self.regions.invalidate(RegionKind::Status, "filter");
+        self.apply_host_tick();
+    }
+
+    pub fn history_back(&mut self) {
+        if let Some(q) = self.search_chrome.history_back().map(str::to_string) {
+            self.search.set_text(&q);
+            self.draft_query = q;
+            self.resync_search();
+            self.apply_host_tick();
+        }
+    }
+
+    pub fn history_forward(&mut self) {
+        if let Some(q) = self.search_chrome.history_forward().map(str::to_string) {
+            self.search.set_text(&q);
+            self.draft_query = q;
+            self.resync_search();
+            self.apply_host_tick();
+        }
+    }
+
+    pub fn activate_selected(&mut self, open_path: bool) {
+        let idx = self
+            .selected
+            .or(self.search_chrome.context_row)
+            .or(self.results_table.selection.primary);
+        let Some(i) = idx else {
+            self.status = "no selection".into();
+            return;
+        };
+        let Some(row) = self.snapshot.results.get(i) else {
+            return;
+        };
+        let msg = activate_path(&row.path, open_path);
+        self.search_chrome.last_action = msg.clone();
+        self.status = msg;
+        self.search_chrome.context_row = None;
+    }
+
+    pub fn run_result_action(&mut self, action: ResultAction) {
+        let idx = self.search_chrome.context_row.or(self.selected);
+        let Some(i) = idx else {
+            return;
+        };
+        let Some(row) = self.snapshot.results.get(i).cloned() else {
+            return;
+        };
+        match action {
+            ResultAction::Open => {
+                self.status = activate_path(&row.path, false);
+            }
+            ResultAction::OpenPath => {
+                self.status = activate_path(&row.path, true);
+            }
+            ResultAction::CopyName => {
+                self.search_chrome.clipboard = row.name.clone();
+                self.status = format!("copied name · {}", row.name);
+            }
+            ResultAction::CopyFullPath => {
+                self.search_chrome.clipboard = row.path.clone();
+                self.status = format!("copied path · {}", row.path);
+            }
+            ResultAction::Properties => {
+                self.status = format!(
+                    "properties · {} · {} · {}",
+                    row.name,
+                    gau_host::format_size(row.size),
+                    gau_host::format_modified_ms(row.modified_ms)
+                );
+            }
+        }
+        self.search_chrome.last_action = self.status.clone();
+        self.search_chrome.context_row = None;
+    }
+
+    pub fn select_all_results(&mut self) {
+        let n = self.snapshot.results.len();
+        if n == 0 {
+            return;
+        }
+        self.results_table.selection.select_range(0, n - 1);
+        self.selected = Some(0);
+        self.status = format!("selected {n}");
+        self.regions.invalidate(RegionKind::TableBody, "select-all");
+    }
+
+    pub fn toggle_results_view(&mut self) {
+        self.search_chrome.results_view = match self.search_chrome.results_view {
+            ResultsView::Details => ResultsView::Thumbnails,
+            ResultsView::Thumbnails => ResultsView::Details,
+        };
+        self.status = format!("view · {:?}", self.search_chrome.results_view);
+        self.regions.invalidate(RegionKind::Status, "view");
+        self.regions.invalidate(RegionKind::TableBody, "view");
     }
 
     pub fn hover_result_row(&mut self, row: Option<usize>) {

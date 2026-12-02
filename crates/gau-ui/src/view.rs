@@ -1,6 +1,8 @@
 //! Windows GPUI Desktop 渲染（Argus 控件面 + 分层区域）。
 
-use gau_host::{format_size, DataSourceKind, SortColumn, UI_TICK};
+use std::path::Path;
+
+use gau_host::{format_modified_ms, format_size, DataSourceKind, SortColumn, UI_TICK};
 use gpui::{
     div, prelude::*, px, rgb, svg, App, Application, Bounds, Context, FocusHandle, FontWeight,
     InteractiveElement, IntoElement, KeyDownEvent, MouseButton, ParentElement, ScrollWheelEvent,
@@ -9,6 +11,7 @@ use gpui::{
 
 use crate::assets::Assets;
 use crate::caption::{CaptionButton, TITLEBAR_HEIGHT};
+use crate::chrome::{LeftDock, ResultAction, ResultsView, MENU_BAR};
 use crate::dialogs::{DialogOutcome, DialogRequest};
 use crate::i18n::LocalePref;
 use crate::nav::Page;
@@ -64,8 +67,17 @@ impl Desktop {
                 cx.notify();
                 return;
             }
-            if self.state.flyout.open {
+            if self.state.flyout.open
+                || self.state.search_chrome.menu_open.is_some()
+                || self.state.search_chrome.context_row.is_some()
+            {
                 self.state.flyout.dismiss();
+                self.state.search_chrome.close_menus();
+                cx.notify();
+                return;
+            }
+            if !self.state.search.text.is_empty() {
+                self.state.clear_search();
                 cx.notify();
                 return;
             }
@@ -77,8 +89,35 @@ impl Desktop {
             return;
         }
 
-        // 列宽微调：Ctrl+] / Ctrl+[
+        if mods.control && key.eq_ignore_ascii_case("a") && !self.state.search.focused {
+            self.state.select_all_results();
+            cx.notify();
+            return;
+        }
+
+        if key.eq_ignore_ascii_case("f5") {
+            self.state.resync_search();
+            self.state.apply_host_tick();
+            self.state.status = "refresh".into();
+            cx.notify();
+            return;
+        }
+
+        if key.eq_ignore_ascii_case("enter") && !self.state.search.focused {
+            self.state.activate_selected(false);
+            cx.notify();
+            return;
+        }
+
+        // 筛选栏：Ctrl+] / Ctrl+[ 在 Everything 里切 filter；列宽改用 Alt+] / Alt+[
         if mods.control && (key == "]" || key == "[") {
+            self.state.search_chrome.cycle_filter(key == "]");
+            let idx = self.state.search_chrome.filter_idx;
+            self.state.set_filter_idx(idx);
+            cx.notify();
+            return;
+        }
+        if mods.alt && (key == "]" || key == "[") {
             let delta = if key == "]" { 16.0 } else { -16.0 };
             let cur = self
                 .state
@@ -91,6 +130,13 @@ impl Desktop {
         }
 
         if !self.state.search.focused {
+            return;
+        }
+
+        if key.eq_ignore_ascii_case("enter") {
+            let q = self.state.search.text.clone();
+            self.state.submit_query(&q);
+            cx.notify();
             return;
         }
 
@@ -142,6 +188,7 @@ impl Render for Desktop {
                 this.handle_key(ev, cx);
             }))
             .child(self.render_caption(p, cx))
+            .child(self.render_menu_bar(p, cx))
             .child(self.render_toolbar(p, cx))
             .child(
                 div()
@@ -153,8 +200,14 @@ impl Render for Desktop {
                     .child(self.render_nav(p, cx))
                     .child(self.render_main(p, cx)),
             )
-            .child(self.render_status(p))
+            .children(
+                self.state
+                    .search_chrome
+                    .show_status_bar
+                    .then(|| self.render_status(p, cx)),
+            )
             .children(self.render_tip_overlay(p))
+            .children(self.render_context_menu(p, cx))
             .children(self.render_dialog_overlay(p, cx))
             .children(self.render_flyout(p, cx))
     }
@@ -238,38 +291,118 @@ impl Desktop {
             .child(label)
     }
 
+    fn render_menu_bar(&self, p: Palette, cx: &mut Context<Self>) -> impl IntoElement {
+        let mut bar = div()
+            .id("menu-bar")
+            .h(px(22.))
+            .w_full()
+            .flex()
+            .items_center()
+            .px(px(6.))
+            .gap(px(2.))
+            .bg(gpui_rgba(p.layer_strong))
+            .border_b_1()
+            .border_color(gpui_rgba(p.stroke))
+            .text_size(px(11.));
+        for &name in MENU_BAR {
+            let open = self.state.search_chrome.menu_open == Some(name);
+            bar = bar.child(
+                div()
+                    .id(("menu", name))
+                    .h(px(20.))
+                    .px(px(8.))
+                    .rounded(px(radius::CONTROL))
+                    .flex()
+                    .items_center()
+                    .bg(gpui_rgba(if open { p.selected } else { p.layer_strong }))
+                    .text_color(gpui_rgba(p.ink))
+                    .hover(|s| s.bg(gpui_rgba(p.hover)))
+                    .child(name)
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |this, _, _, cx| {
+                            this.state.search_chrome.toggle_menu(name);
+                            this.state.status = format!("menu · {name}");
+                            cx.notify();
+                        }),
+                    ),
+            );
+        }
+        bar
+    }
+
+    fn tool_btn(
+        &self,
+        id: &'static str,
+        label: impl Into<SharedString>,
+        active: bool,
+        p: Palette,
+        cx: &mut Context<Self>,
+        on_click: impl Fn(&mut Desktop, &mut Context<Self>) + 'static,
+    ) -> impl IntoElement {
+        div()
+            .id(id)
+            .h(px(22.))
+            .px(px(6.))
+            .rounded(px(radius::CONTROL))
+            .bg(gpui_rgba(if active { p.selected } else { p.control }))
+            .border_1()
+            .border_color(gpui_rgba(if active { p.accent } else { p.stroke }))
+            .flex()
+            .items_center()
+            .text_size(px(11.))
+            .text_color(gpui_rgba(if active { p.accent } else { p.ink_2 }))
+            .child(label.into())
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this, _, _, cx| {
+                    on_click(this, cx);
+                    cx.notify();
+                }),
+            )
+    }
+
     fn render_toolbar(&self, p: Palette, cx: &mut Context<Self>) -> impl IntoElement {
         let q = self.state.search.text.clone();
         let placeholder = self.state.tr("toolbar.search_placeholder");
         let focused = self.state.search.focused;
+        let filter_name = self.state.search_chrome.active_filter().name;
         div()
             .id("toolbar")
             .h(px(dimension_f32("toolbarHeight")))
             .w_full()
             .flex()
             .items_center()
-            .px(px(12.))
-            .gap(px(10.))
+            .px(px(8.))
+            .gap(px(6.))
             .bg(gpui_rgba(p.layer_strong))
             .border_b_1()
             .border_color(gpui_rgba(p.stroke))
+            .child(self.tool_btn("hist-back", "◀", false, p, cx, |this, _| {
+                this.state.history_back();
+            }))
+            .child(self.tool_btn("hist-fwd", "▶", false, p, cx, |this, _| {
+                this.state.history_forward();
+            }))
             .child(
                 div()
                     .id("search-box")
                     .relative()
                     .flex_1()
-                    .h(px(control::HEIGHT))
-                    .px(px(control::PAD_X))
+                    .h(px(24.))
+                    .px(px(8.))
                     .rounded(px(radius::CONTROL))
                     .bg(gpui_rgba(p.control))
                     .border_1()
                     .border_color(gpui_rgba(if focused { p.accent } else { p.stroke }))
                     .flex()
                     .items_center()
+                    .gap(px(4.))
                     .child(
                         div()
                             .flex_1()
                             .overflow_hidden()
+                            .text_size(px(12.))
                             .text_color(gpui_rgba(if q.is_empty() { p.ink_3 } else { p.ink }))
                             .child(if q.is_empty() {
                                 SharedString::from(placeholder)
@@ -277,6 +410,12 @@ impl Desktop {
                                 SharedString::from(q)
                             }),
                     )
+                    .child(self.tool_btn("search-clear", "×", false, p, cx, |this, _| {
+                        this.state.clear_search();
+                    }))
+                    .child(self.tool_btn("search-hist", "▾", false, p, cx, |this, _| {
+                        this.state.flyout.open_menu("history");
+                    }))
                     .child(control_edge(&p))
                     .on_mouse_down(
                         MouseButton::Left,
@@ -288,51 +427,43 @@ impl Desktop {
                         }),
                     ),
             )
-            .child(
-                div()
-                    .id("theme-btn")
-                    .h(px(control::HEIGHT_SMALL))
-                    .px(px(control::PAD_X_SMALL))
-                    .rounded(px(radius::CONTROL))
-                    .bg(gpui_rgba(p.control))
-                    .border_1()
-                    .border_color(gpui_rgba(p.stroke))
-                    .flex()
-                    .items_center()
-                    .text_size(px(12.))
-                    .text_color(gpui_rgba(p.ink_2))
-                    .child(self.state.tr("toolbar.theme"))
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(|this, _, _, cx| {
-                            this.state.flyout.open_menu("theme");
-                            cx.notify();
-                        }),
-                    ),
-            )
-            .child(
-                div()
-                    .id("about-btn")
-                    .h(px(control::HEIGHT_SMALL))
-                    .px(px(control::PAD_X_SMALL))
-                    .rounded(px(radius::CONTROL))
-                    .bg(gpui_rgba(p.control))
-                    .border_1()
-                    .border_color(gpui_rgba(p.stroke))
-                    .flex()
-                    .items_center()
-                    .text_size(px(12.))
-                    .text_color(gpui_rgba(p.ink_2))
-                    .child("?")
-                    .on_mouse_down(
-                        MouseButton::Left,
-                        cx.listener(|this, _, _, cx| {
-                            let zh = this.state.zh;
-                            this.state.dialogs.show(DialogRequest::about(zh));
-                            cx.notify();
-                        }),
-                    ),
-            )
+            .child(self.tool_btn(
+                "match-case",
+                "Aa",
+                self.state.search_chrome.match_case,
+                p,
+                cx,
+                |this, _| this.state.toggle_match_case(),
+            ))
+            .child(self.tool_btn(
+                "match-path",
+                "Path",
+                self.state.search_chrome.match_path,
+                p,
+                cx,
+                |this, _| this.state.toggle_match_path(),
+            ))
+            .children(self.state.search_chrome.show_filter_bar.then(|| {
+                self.tool_btn("filter-bar", filter_name, true, p, cx, |this, _| {
+                    this.state.search_chrome.cycle_filter(true);
+                    let idx = this.state.search_chrome.filter_idx;
+                    this.state.set_filter_idx(idx);
+                })
+            }))
+            .child(self.tool_btn(
+                "theme-btn",
+                self.state.tr("toolbar.theme"),
+                false,
+                p,
+                cx,
+                |this, _| {
+                    this.state.flyout.open_menu("theme");
+                },
+            ))
+            .child(self.tool_btn("about-btn", "?", false, p, cx, |this, _| {
+                let zh = this.state.zh;
+                this.state.dialogs.show(DialogRequest::about(zh));
+            }))
     }
 
     fn render_nav(&self, p: Palette, cx: &mut Context<Self>) -> impl IntoElement {
@@ -350,7 +481,16 @@ impl Desktop {
             .border_color(gpui_rgba(p.stroke));
 
         for &page in Page::SIDEBAR {
-            let active = self.state.page == page;
+            let active = match page {
+                Page::Search => {
+                    self.state.page == Page::Search
+                        && self.state.search_chrome.left_dock == LeftDock::None
+                }
+                Page::Folders => self.state.search_chrome.left_dock == LeftDock::Folders,
+                Page::Filters => self.state.search_chrome.left_dock == LeftDock::Filters,
+                Page::Bookmarks => self.state.search_chrome.left_dock == LeftDock::Bookmarks,
+                Page::Settings => self.state.page == Page::Settings,
+            };
             let label = self.state.tr(match page {
                 Page::Search => "nav.search",
                 Page::Folders => "nav.folders",
@@ -360,20 +500,21 @@ impl Desktop {
             });
             let item = div()
                 .id(page.id())
-                .h(px(36.))
+                .h(px(30.))
                 .w_full()
-                .px(px(10.))
+                .px(px(8.))
                 .rounded(px(radius::CARD))
                 .flex()
                 .items_center()
-                .gap(px(10.))
+                .gap(px(8.))
                 .bg(gpui_rgba(if active { p.selected } else { p.layer }))
                 .text_color(gpui_rgba(if active { p.accent } else { p.ink }))
+                .text_size(px(12.))
                 .hover(|s| s.bg(gpui_rgba(p.hover)))
                 .child(
                     svg()
                         .path(page.icon_path())
-                        .size(px(16.))
+                        .size(px(14.))
                         .text_color(gpui_rgba(if active { p.accent } else { p.ink_2 })),
                 )
                 .child(div().child(label))
@@ -390,29 +531,56 @@ impl Desktop {
     }
 
     fn render_main(&self, p: Palette, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.state.page == Page::Settings {
+            return div()
+                .id("main")
+                .flex_1()
+                .min_w(px(0.))
+                .flex()
+                .flex_col()
+                .child(self.render_settings(p, cx))
+                .into_any_element();
+        }
+        let mut page = div()
+            .id("search-page")
+            .flex_1()
+            .flex()
+            .min_h(px(0.))
+            .min_w(px(0.));
+        let dock = |inner: gpui::AnyElement| {
+            div()
+                .w(px(220.))
+                .h_full()
+                .min_h(px(0.))
+                .border_r_1()
+                .border_color(gpui_rgba(p.stroke))
+                .bg(gpui_rgba(p.layer))
+                .child(inner)
+        };
+        match self.state.search_chrome.left_dock {
+            LeftDock::Folders => {
+                page = page.child(dock(self.render_folders(p, cx).into_any_element()))
+            }
+            LeftDock::Filters => {
+                page = page.child(dock(self.render_filters(p, cx).into_any_element()))
+            }
+            LeftDock::Bookmarks => {
+                page = page.child(dock(self.render_bookmarks(p, cx).into_any_element()))
+            }
+            LeftDock::None => {}
+        }
+        page = page.child(self.render_results(p, cx));
+        if self.state.search_chrome.show_preview {
+            page = page.child(self.render_preview_pane(p));
+        }
         div()
             .id("main")
             .flex_1()
             .min_w(px(0.))
             .flex()
             .flex_col()
-            .child(match self.state.page {
-                Page::Search => self.render_search_page(p, cx).into_any_element(),
-                Page::Folders => self.render_folders(p, cx).into_any_element(),
-                Page::Filters => self.render_filters(p, cx).into_any_element(),
-                Page::Bookmarks => self.render_bookmarks(p, cx).into_any_element(),
-                Page::Settings => self.render_settings(p, cx).into_any_element(),
-            })
-    }
-
-    fn render_search_page(&self, p: Palette, cx: &mut Context<Self>) -> impl IntoElement {
-        div()
-            .id("search-page")
-            .flex_1()
-            .flex()
-            .min_h(px(0.))
-            .child(self.render_results(p, cx))
-            .child(self.render_preview_pane(p))
+            .child(page)
+            .into_any_element()
     }
 
     fn render_preview_pane(&self, p: Palette) -> impl IntoElement {
@@ -490,40 +658,67 @@ impl Desktop {
                 } else {
                     format_size(row.size)
                 };
+                let modified = format_modified_ms(row.modified_ms);
+                let ext = if row.is_dir {
+                    String::new()
+                } else {
+                    Path::new(&row.name)
+                        .extension()
+                        .and_then(|s| s.to_str())
+                        .unwrap_or("")
+                        .to_string()
+                };
                 let name_w = self
                     .state
                     .results_table
                     .displayed_width("name", std::time::Instant::now())
-                    .unwrap_or(220.0);
+                    .unwrap_or(200.0);
+                let ext_w = self
+                    .state
+                    .results_table
+                    .displayed_width("ext", std::time::Instant::now())
+                    .unwrap_or(56.0);
                 let size_w = self
                     .state
                     .results_table
                     .displayed_width("size", std::time::Instant::now())
-                    .unwrap_or(88.0);
+                    .unwrap_or(72.0);
+                let mod_w = self
+                    .state
+                    .results_table
+                    .displayed_width("modified", std::time::Instant::now())
+                    .unwrap_or(120.0);
                 let row_h = self.state.results_table.row_height;
                 list = list.child(
                     div()
                         .id(("row", idx))
                         .h(px(row_h))
                         .w_full()
-                        .px(px(4.))
+                        .px(px(2.))
                         .flex()
                         .items_center()
-                        .gap(px(4.))
-                        .text_size(px(11.))
+                        .gap(px(3.))
+                        .text_size(px(9.))
                         .line_height(px(row_h))
                         .bg(gpui_rgba(if selected { p.selected } else { p.window_bg }))
                         .hover(|s| s.bg(gpui_rgba(p.hover)))
                         // Everything-dense: no per-row hairline (voidtools default).
                         .child(
                             div()
-                                .w(px(12.))
-                                .text_size(px(10.))
+                                .w(px(11.))
+                                .text_size(px(9.))
                                 .line_height(px(row_h))
                                 .text_color(gpui_rgba(p.ink_3))
                                 .child(if row.is_dir { "▸" } else { "·" }),
                         )
                         .child(div().w(px(name_w)).truncate().child(name))
+                        .child(
+                            div()
+                                .w(px(ext_w))
+                                .text_color(gpui_rgba(p.ink_2))
+                                .truncate()
+                                .child(ext),
+                        )
                         .child(
                             div()
                                 .flex_1()
@@ -536,13 +731,30 @@ impl Desktop {
                                 .w(px(size_w))
                                 .text_color(gpui_rgba(p.ink_2))
                                 .font_family(font_mono())
-                                .text_size(px(11.))
+                                .text_size(px(9.))
                                 .child(size),
+                        )
+                        .child(
+                            div()
+                                .w(px(mod_w))
+                                .text_color(gpui_rgba(p.ink_2))
+                                .font_family(font_mono())
+                                .text_size(px(9.))
+                                .child(modified),
                         )
                         .on_mouse_down(
                             MouseButton::Left,
                             cx.listener(move |this, _, _, cx| {
                                 this.state.select_result(Some(idx));
+                                this.state.search_chrome.context_row = None;
+                                cx.notify();
+                            }),
+                        )
+                        .on_mouse_down(
+                            MouseButton::Right,
+                            cx.listener(move |this, _, _, cx| {
+                                this.state.select_result(Some(idx));
+                                this.state.search_chrome.context_row = Some(idx);
                                 cx.notify();
                             }),
                         )
@@ -609,28 +821,38 @@ impl Desktop {
             .state
             .results_table
             .displayed_width("name", std::time::Instant::now())
-            .unwrap_or(220.0);
+            .unwrap_or(200.0);
+        let ext_w = self
+            .state
+            .results_table
+            .displayed_width("ext", std::time::Instant::now())
+            .unwrap_or(56.0);
         let size_w = self
             .state
             .results_table
             .displayed_width("size", std::time::Instant::now())
-            .unwrap_or(88.0);
+            .unwrap_or(72.0);
+        let mod_w = self
+            .state
+            .results_table
+            .displayed_width("modified", std::time::Instant::now())
+            .unwrap_or(120.0);
         let header_h = dimension_f32("resultHeaderHeight");
         div()
             .id("col-header")
             .h(px(header_h))
             .w_full()
-            .px(px(4.))
+            .px(px(2.))
             .flex()
             .items_center()
-            .gap(px(4.))
+            .gap(px(3.))
             .bg(gpui_rgba(p.layer_strong))
             .border_b_1()
             .border_color(gpui_rgba(p.stroke_strong))
-            .text_size(px(11.))
+            .text_size(px(10.))
             .line_height(px(header_h))
             .text_color(gpui_rgba(p.ink_2))
-            .child(div().w(px(12.)))
+            .child(div().w(px(11.)))
             .child(
                 div()
                     .id("h-name")
@@ -644,6 +866,7 @@ impl Desktop {
                         }),
                     ),
             )
+            .child(div().id("h-ext").w(px(ext_w)).child("Extension"))
             .child(
                 div()
                     .id("h-path")
@@ -666,6 +889,19 @@ impl Desktop {
                         MouseButton::Left,
                         cx.listener(|this, _, _, cx| {
                             this.state.set_sort(SortColumn::Size);
+                            cx.notify();
+                        }),
+                    ),
+            )
+            .child(
+                div()
+                    .id("h-modified")
+                    .w(px(mod_w))
+                    .child(format!("Date Modified{}", mark(SortColumn::Modified)))
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|this, _, _, cx| {
+                            this.state.set_sort(SortColumn::Modified);
                             cx.notify();
                         }),
                     ),
@@ -981,27 +1217,135 @@ impl Desktop {
             )
     }
 
-    fn render_status(&self, p: Palette) -> impl IntoElement {
+    fn render_status(&self, p: Palette, cx: &mut Context<Self>) -> impl IntoElement {
+        let n = self.state.snapshot.match_count;
         let matches = if self.state.zh {
-            format!("{} 个对象", self.state.snapshot.match_count)
+            format!("{n} 个对象")
         } else {
-            format!("{} objects", self.state.snapshot.match_count)
+            format!("{n} objects")
         };
+        let sel = self
+            .state
+            .selected
+            .and_then(|i| self.state.snapshot.results.get(i));
+        let sel_info = sel
+            .map(|r| {
+                format!(
+                    "{} · {}",
+                    if r.is_dir {
+                        String::new()
+                    } else {
+                        format_size(r.size)
+                    },
+                    format_modified_ms(r.modified_ms)
+                )
+            })
+            .unwrap_or_default();
+        let mut indicators = String::new();
+        if self.state.search_chrome.match_case {
+            indicators.push_str("Case ");
+        }
+        if self.state.search_chrome.match_path {
+            indicators.push_str("Path ");
+        }
+        let filter = self.state.search_chrome.active_filter().name;
+        if filter != "Everything" {
+            indicators.push_str(filter);
+            indicators.push(' ');
+        }
+        let mid = format!(
+            "{}· {} · {}ms · {}",
+            indicators,
+            self.state.snapshot.active_source.as_str(),
+            self.state.snapshot.search_ms,
+            self.state.snapshot.source_detail
+        );
+        let details = self.state.search_chrome.results_view == ResultsView::Details;
         div()
             .id("status")
-            .h(px(28.))
+            .h(px(22.))
             .w_full()
-            .px(px(12.))
+            .px(px(8.))
             .flex()
             .items_center()
-            .justify_between()
+            .gap(px(10.))
             .bg(gpui_rgba(p.layer))
             .border_t_1()
             .border_color(gpui_rgba(p.stroke))
-            .text_size(px(12.))
+            .text_size(px(11.))
             .text_color(gpui_rgba(p.ink_2))
             .child(matches)
-            .child(SharedString::from(self.state.status.clone()))
+            .child(div().flex_1().truncate().child(if sel_info.is_empty() {
+                SharedString::from(mid)
+            } else {
+                SharedString::from(format!("{sel_info}  {mid}"))
+            }))
+            .child(
+                div()
+                    .id("view-details")
+                    .px(px(6.))
+                    .rounded(px(radius::CONTROL))
+                    .bg(gpui_rgba(if details { p.selected } else { p.control }))
+                    .child("Details")
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|this, _, _, cx| {
+                            this.state.search_chrome.results_view = ResultsView::Details;
+                            cx.notify();
+                        }),
+                    ),
+            )
+            .child(
+                div()
+                    .id("view-thumbs")
+                    .px(px(6.))
+                    .rounded(px(radius::CONTROL))
+                    .bg(gpui_rgba(if !details { p.selected } else { p.control }))
+                    .child("Thumbs")
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|this, _, _, cx| {
+                            this.state.toggle_results_view();
+                            cx.notify();
+                        }),
+                    ),
+            )
+    }
+
+    fn render_context_menu(&self, p: Palette, cx: &mut Context<Self>) -> Option<impl IntoElement> {
+        let _ = self.state.search_chrome.context_row?;
+        let mut menu = div()
+            .id("context-menu")
+            .absolute()
+            .left(px(240.))
+            .top(px(160.))
+            .min_w(px(180.))
+            .rounded(px(radius::FLYOUT))
+            .border_1()
+            .border_color(gpui_rgba(p.stroke_strong))
+            .bg(gpui_rgba(p.layer_strong))
+            .py(px(4.))
+            .text_size(px(12.));
+        for &action in ResultAction::all() {
+            menu = menu.child(
+                div()
+                    .id(("ctx", action.label()))
+                    .h(px(26.))
+                    .px(px(12.))
+                    .flex()
+                    .items_center()
+                    .hover(|s| s.bg(gpui_rgba(p.hover)))
+                    .child(action.label())
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |this, _, _, cx| {
+                            this.state.run_result_action(action);
+                            cx.notify();
+                        }),
+                    ),
+            );
+        }
+        Some(menu)
     }
 
     fn render_tip_overlay(&self, p: Palette) -> Option<impl IntoElement> {

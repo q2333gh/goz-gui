@@ -66,6 +66,10 @@ pub fn result_item_to_row(item: ResultItem) -> ResultRow {
 
 /// Build the default P1 search request (size + mtime, capped rows).
 pub fn query_request(query: &str) -> QueryRequest {
+    query_request_with_options(query, false)
+}
+
+pub fn query_request_with_options(query: &str, match_case: bool) -> QueryRequest {
     QueryRequest {
         query: query.to_owned(),
         scope: None,
@@ -74,7 +78,7 @@ pub fn query_request(query: &str) -> QueryRequest {
         limit: Some(MAX_QUERY_ROWS),
         want_size: true,
         want_mtime: true,
-        match_case: false,
+        match_case,
         ..QueryRequest::default()
     }
 }
@@ -129,13 +133,17 @@ pub fn probe() -> Option<String> {
 
 /// Run a search against gozd (Windows). Non-Windows always errors.
 pub fn search(query: &str) -> Result<Vec<ResultRow>, String> {
+    search_with_options(query, false)
+}
+
+pub fn search_with_options(query: &str, match_case: bool) -> Result<Vec<ResultRow>, String> {
     #[cfg(windows)]
     {
-        search_windows(query)
+        search_windows(query, match_case)
     }
     #[cfg(not(windows))]
     {
-        let _ = query;
+        let _ = (query, match_case);
         Err("gozd named pipe is Windows-only".into())
     }
 }
@@ -151,10 +159,12 @@ fn session_hello() -> Result<String, String> {
 }
 
 #[cfg(windows)]
-fn search_windows(query: &str) -> Result<Vec<ResultRow>, String> {
+fn search_windows(query: &str, match_case: bool) -> Result<Vec<ResultRow>, String> {
     let mut pipe = PipeConn::open()?;
     let _ = pipe.hello()?;
-    pipe.send(&Request::Query(query_request(query)))?;
+    pipe.send(&Request::Query(query_request_with_options(
+        query, match_case,
+    )))?;
 
     let mut pages = Vec::new();
     loop {

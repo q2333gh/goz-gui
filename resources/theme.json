@@ -9,9 +9,9 @@
   },
   "layout": {
     "unit": 16,
-    "toolbarHeight": 48,
-    "resultRowHeight": 15,
-    "resultHeaderHeight": 16,
+    "toolbarHeight": 32,
+    "resultRowHeight": 12,
+    "resultHeaderHeight": 13,
     "navigationIndicatorWidth": 16,
     "navigationIndicatorHeight": 3,
     "searchWidth": 480,

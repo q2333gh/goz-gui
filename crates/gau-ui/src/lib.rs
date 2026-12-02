@@ -3,6 +3,7 @@
 
 pub mod a11y;
 pub mod caption;
+pub mod chrome;
 pub mod dialogs;
 pub mod flyout;
 pub mod i18n;

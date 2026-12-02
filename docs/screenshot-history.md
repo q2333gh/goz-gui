@@ -5,3 +5,4 @@
 | Argus UI | [latest.png](screenshots/latest.png) | 云端 Chrome：Everything 式 16px 行 · 小图标列 · 表+滚动条 · Preview · tip |
 | M1 | [m1-stub.png](screenshots/m1-stub.png) | 早期 M1 stub 布局备份 |
 | alt | [latest.jpg](screenshots/latest.jpg) | JPEG 副本 |
+- 2026-12-02: 13px dense rows + menu/search options/Date Modified/context/status chrome
