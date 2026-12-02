@@ -288,8 +288,8 @@ mod tests {
     fn layout_dimensions_match_theme_json() {
         assert_eq!(dimension_f32("unit"), 16.);
         assert_eq!(dimension_f32("toolbarHeight"), 48.);
-        assert_eq!(dimension_f32("resultRowHeight"), 18.);
-        assert_eq!(dimension_f32("resultHeaderHeight"), 22.);
+        assert_eq!(dimension_f32("resultRowHeight"), 16.);
+        assert_eq!(dimension_f32("resultHeaderHeight"), 20.);
         assert_eq!(font_size(), 13.);
         assert_eq!(radius::CONTROL, 4.);
         assert_eq!(radius::FLYOUT, 8.);
@@ -297,9 +297,9 @@ mod tests {
 
     #[test]
     fn result_rows_are_everything_dense() {
-        // voidtools forum: dense ~15–18px; keep ≤20 for Everything-like density.
-        assert!(dimension_f32("resultRowHeight") <= 20.);
-        assert!(dimension_f32("resultRowHeight") >= 15.);
+        // voidtools forum: dense listview_item_high≈15–16.
+        assert!(dimension_f32("resultRowHeight") <= 18.);
+        assert!(dimension_f32("resultRowHeight") >= 14.);
     }
 
     #[test]

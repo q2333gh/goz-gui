@@ -23,7 +23,7 @@
     --radius-card: 6px;
     font-family: "Segoe UI Variable Text", "Segoe UI", "Microsoft YaHei UI", sans-serif;
     font-size: 13px;
-    line-height: 1.4;
+    line-height: 1.2;
     font-variant-numeric: tabular-nums;
     color: var(--ink);
   }
@@ -143,15 +143,17 @@
     font-size: 12px; white-space: pre-wrap; color: var(--ink);
   }
   .header, .row {
-    height: 18px;
+    height: 16px;
     display: grid;
-    grid-template-columns: 28px 180px minmax(0, 1fr) 64px;
-    gap: 6px;
+    grid-template-columns: 28px 160px minmax(0, 1fr) 56px;
+    gap: 4px;
     align-items: center;
-    padding: 0 8px;
+    padding: 0 6px;
+    font-size: 12px;
+    line-height: 16px;
   }
   .header {
-    height: 22px;
+    height: 20px;
     background: var(--layer-strong);
     border-bottom: 1px solid var(--stroke-strong);
     color: var(--ink-2);
