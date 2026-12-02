@@ -1,0 +1,93 @@
+//! Bookmarks.csv（Everything 兼容：Name,Search）。
+
+use std::path::{Path, PathBuf};
+
+use super::csv_util::{parse_records, write_records};
+
+pub const BOOKMARKS_FILE: &str = "Bookmarks.csv";
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BookmarkEntry {
+    pub name: String,
+    pub search: String,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct BookmarksList {
+    pub entries: Vec<BookmarkEntry>,
+}
+
+impl BookmarksList {
+    pub fn path_in(dir: &Path) -> PathBuf {
+        dir.join(BOOKMARKS_FILE)
+    }
+
+    pub fn load(dir: &Path) -> Self {
+        let Ok(text) = std::fs::read_to_string(Self::path_in(dir)) else {
+            return Self::default();
+        };
+        Self::from_csv(&text)
+    }
+
+    pub fn from_csv(text: &str) -> Self {
+        let records = parse_records(text);
+        let mut entries = Vec::new();
+        let mut start = 0;
+        if records
+            .first()
+            .and_then(|r| r.first())
+            .is_some_and(|h| h.eq_ignore_ascii_case("Name"))
+        {
+            start = 1;
+        }
+        for row in records.into_iter().skip(start) {
+            let name = row.first().cloned().unwrap_or_default();
+            let search = row.get(1).cloned().unwrap_or_default();
+            if name.is_empty() && search.is_empty() {
+                continue;
+            }
+            entries.push(BookmarkEntry { name, search });
+        }
+        Self { entries }
+    }
+
+    pub fn to_csv(&self) -> String {
+        let rows: Vec<Vec<String>> = self
+            .entries
+            .iter()
+            .map(|e| vec![e.name.clone(), e.search.clone()])
+            .collect();
+        write_records(&["Name", "Search"], &rows)
+    }
+
+    pub fn save(&self, dir: &Path) -> std::io::Result<()> {
+        std::fs::create_dir_all(dir)?;
+        std::fs::write(Self::path_in(dir), self.to_csv())
+    }
+
+    pub fn add(&mut self, name: impl Into<String>, search: impl Into<String>) {
+        self.entries.push(BookmarkEntry {
+            name: name.into(),
+            search: search.into(),
+        });
+    }
+
+    pub fn remove_at(&mut self, idx: usize) {
+        if idx < self.entries.len() {
+            self.entries.remove(idx);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn csv_roundtrip() {
+        let mut list = BookmarksList::default();
+        list.add("rust", "ext:rs");
+        let parsed = BookmarksList::from_csv(&list.to_csv());
+        assert_eq!(parsed.entries[0].search, "ext:rs");
+    }
+}

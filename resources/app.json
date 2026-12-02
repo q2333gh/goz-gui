@@ -1,0 +1,19 @@
+{
+  "name": "goz-gui",
+  "product": "goz · Argus UI",
+  "defaultTheme": "light",
+  "defaultLocale": "auto",
+  "window": {
+    "width": 1100,
+    "height": 720,
+    "backdrop": "mica",
+    "opaqueFallback": true
+  },
+  "search": {
+    "debounceMs": 80,
+    "pageRows": 1024
+  },
+  "hotkey": {
+    "showWindow": "Ctrl+Alt+Space"
+  }
+}
