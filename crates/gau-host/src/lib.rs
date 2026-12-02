@@ -11,7 +11,7 @@ use std::time::{Duration, Instant};
 use serde::{Deserialize, Serialize};
 
 /// UI 采样间隔（搜索防抖后的状态刷新）。
-pub const UI_TICK: Duration = Duration::from_millis(200);
+pub const UI_TICK: Duration = Duration::from_millis(50);
 
 /// 数据源。
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]

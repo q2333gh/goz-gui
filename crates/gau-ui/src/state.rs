@@ -7,8 +7,8 @@ use gau_host::{config_dir, settings_path, Host, SortColumn, UiSnapshot};
 use crate::a11y::A11yAnnouncer;
 use crate::caption::CaptionLayout;
 use crate::chrome::{
-    activate_path, find_in_names, LeftDock, ResultAction, ResultsView, SearchChrome,
-    BUILTIN_FILTERS,
+    activate_path, copy_text_to_clipboard, find_in_names, LeftDock, ResultAction, ResultsView,
+    SearchChrome, BUILTIN_FILTERS,
 };
 use crate::dialogs::DialogHost;
 use crate::flyout::FlyoutHost;
@@ -53,6 +53,8 @@ pub struct AppState {
     pub search_chrome: SearchChrome,
     /// 兼容 Windows view：解析后的界面是否中文。
     pub zh: bool,
+    /// 双击打开：上次单击的行与时间。
+    pub last_row_click: Option<(usize, std::time::Instant)>,
 }
 
 impl AppState {
@@ -101,6 +103,7 @@ impl AppState {
             status: "ready".into(),
             search_chrome: SearchChrome::default(),
             zh,
+            last_row_click: None,
         }
     }
 
@@ -230,6 +233,12 @@ impl AppState {
             if outcome.results_changed {
                 self.a11y
                     .announce_matches(self.snapshot.match_count, self.zh);
+                let n = self.snapshot.results.len();
+                match self.selected {
+                    Some(i) if i < n => {}
+                    _ if n > 0 => self.select_result(Some(0)),
+                    _ => self.select_result(None),
+                }
             }
             // Region replay：消费 dirty 并标记已重放。
             for kind in [
@@ -281,6 +290,8 @@ impl AppState {
 
     /// 键入搜索（真输入路径；对齐 Input 缓冲）。
     pub fn type_search_char(&mut self, ch: char) {
+        self.search.focused = true;
+        self.search_chrome.find_bar.focused = false;
         self.search.insert_char(ch);
         self.draft_query = self.search.text.clone();
         self.resync_search();
@@ -288,10 +299,82 @@ impl AppState {
     }
 
     pub fn search_backspace(&mut self) {
+        self.search.focused = true;
+        self.search_chrome.find_bar.focused = false;
         self.search.backspace();
         self.draft_query = self.search.text.clone();
         self.resync_search();
         self.regions.invalidate(RegionKind::Toolbar, "backspace");
+    }
+
+    /// 结果列表相对移动（Everything：方向键不抢搜索焦点）。
+    pub fn move_selection(&mut self, delta: isize) {
+        let n = self.snapshot.results.len();
+        if n == 0 {
+            self.select_result(None);
+            return;
+        }
+        let cur = self
+            .selected
+            .or(self.results_table.selection.primary)
+            .unwrap_or(0);
+        let next = if delta >= 0 {
+            (cur + delta as usize).min(n - 1)
+        } else {
+            cur.saturating_sub((-delta) as usize)
+        };
+        self.select_result(Some(next));
+        self.ensure_row_visible(next);
+    }
+
+    pub fn ensure_row_visible(&mut self, idx: usize) {
+        let row_h = self.results_table.row_height.max(1.0);
+        let view_h = self.results_table.viewport_height.max(row_h);
+        let y = idx as f32 * row_h;
+        if y < self.results_table.scroll_y {
+            self.results_table.scroll_y = y;
+        } else if y + row_h > self.results_table.scroll_y + view_h {
+            self.results_table.scroll_y = (y + row_h - view_h).max(0.0);
+        }
+        self.regions.invalidate(RegionKind::TableBody, "scroll-sel");
+    }
+
+    /// 单击 / 双击：短间隔同名行 → 打开。
+    pub fn click_result_row(&mut self, idx: usize) -> bool {
+        let now = std::time::Instant::now();
+        let dbl = matches!(
+            self.last_row_click,
+            Some((prev, t)) if prev == idx && now.duration_since(t).as_millis() < 450
+        );
+        self.last_row_click = Some((idx, now));
+        self.select_result(Some(idx));
+        self.search_chrome.context_row = None;
+        if dbl {
+            self.activate_selected(false);
+        }
+        dbl
+    }
+
+    pub fn copy_selection(&mut self, full_path: bool) {
+        let idx = self
+            .selected
+            .or(self.search_chrome.context_row)
+            .or(self.results_table.selection.primary);
+        let Some(i) = idx else {
+            self.status = "copy · no selection".into();
+            return;
+        };
+        let Some(row) = self.snapshot.results.get(i) else {
+            return;
+        };
+        let text = if full_path {
+            row.path.clone()
+        } else {
+            row.name.clone()
+        };
+        self.search_chrome.clipboard = text.clone();
+        self.status = copy_text_to_clipboard(&text);
+        self.search_chrome.last_action = self.status.clone();
     }
 
     pub fn clear_search(&mut self) {
@@ -382,11 +465,11 @@ impl AppState {
             }
             ResultAction::CopyName => {
                 self.search_chrome.clipboard = row.name.clone();
-                self.status = format!("copied name · {}", row.name);
+                self.status = copy_text_to_clipboard(&row.name);
             }
             ResultAction::CopyFullPath => {
                 self.search_chrome.clipboard = row.path.clone();
-                self.status = format!("copied path · {}", row.path);
+                self.status = copy_text_to_clipboard(&row.path);
             }
             ResultAction::Properties => {
                 self.status = format!(
@@ -476,23 +559,46 @@ impl AppState {
         if n == 0 {
             return;
         }
+        // 当前选择模型仅支持单选/连续范围：有选中则清空，否则全选。
         let selected = self.results_table.selection.indices().len();
-        if selected == n {
+        if selected > 0 {
             self.results_table.selection.clear();
             self.selected = None;
             self.status = "selection cleared".into();
         } else {
             self.select_all_results();
-            self.status = format!("inverted → selected {n}");
+            self.status = format!("selected {n}");
         }
         self.regions.invalidate(RegionKind::TableBody, "invert");
     }
 
     pub fn run_menu_command(&mut self, menu: &str, item: &str) {
         match (menu, item) {
+            ("File", "Exit") => {
+                self.tray.apply(crate::tray::TrayAction::Quit);
+                self.status = "exit requested".into();
+            }
+            ("File", "New Window") => {
+                self.status = "new window · not available in single-instance build".into();
+            }
             ("Edit", "Find...") | ("Edit", "Find") => self.open_find_bar(),
             ("Edit", "Select All") => self.select_all_results(),
             ("Edit", "Invert Selection") => self.invert_selection(),
+            ("Edit", "Copy") | ("Edit", "Cut") => self.copy_selection(true),
+            ("Edit", "Paste") => {
+                self.status = if self.search_chrome.clipboard.is_empty() {
+                    "paste · clipboard empty".into()
+                } else {
+                    let clip = self.search_chrome.clipboard.clone();
+                    for ch in clip.chars() {
+                        if !ch.is_control() {
+                            self.type_search_char(ch);
+                        }
+                    }
+                    self.apply_host_tick();
+                    format!("paste · {clip}")
+                };
+            }
             ("View", "Refresh") | ("View", "Refresh...") => {
                 self.resync_search();
                 self.apply_host_tick();
@@ -510,14 +616,66 @@ impl AppState {
             }
             ("View", "Details") => {
                 self.search_chrome.results_view = ResultsView::Details;
+                self.regions.invalidate(RegionKind::TableBody, "view");
             }
             ("View", "Thumbnails") | ("View", "Medium Thumbnails") => {
                 self.search_chrome.results_view = ResultsView::Thumbnails;
+                self.regions.invalidate(RegionKind::TableBody, "view");
             }
             ("Search", "Match Case") => self.toggle_match_case(),
             ("Search", "Match Path") => self.toggle_match_path(),
+            ("Search", "Advanced Search...") => {
+                self.search.focused = true;
+                self.status = "advanced · type Everything syntax in search box".into();
+            }
             ("History", "Back") => self.history_back(),
             ("History", "Forward") => self.history_forward(),
+            ("History", "Restore Previous Session") => {
+                if let Some(q) = self.search_chrome.history.first().cloned() {
+                    self.submit_query(&q);
+                } else {
+                    self.status = "history empty".into();
+                }
+            }
+            ("Bookmarks", "Add to Bookmarks...") => {
+                if let Some(i) = self.selected {
+                    if let Some(r) = self.snapshot.results.get(i) {
+                        self.bookmarks.add(r.name.clone(), r.path.clone());
+                        let _ = self.bookmarks.save(&config_dir());
+                        self.status = format!("bookmark · {}", r.name);
+                    }
+                } else if !self.search.text.is_empty() {
+                    let q = self.search.text.clone();
+                    self.bookmarks.add(q.clone(), q.clone());
+                    let _ = self.bookmarks.save(&config_dir());
+                    self.status = format!("bookmark search · {q}");
+                } else {
+                    self.status = "bookmark · nothing selected".into();
+                }
+            }
+            ("Bookmarks", "Organize Bookmarks...") => {
+                self.navigate(Page::Bookmarks);
+            }
+            ("Tools", "Options...") => self.navigate(Page::Settings),
+            ("Tools", "Run History") => {
+                self.flyout.open_menu("history");
+            }
+            ("Index", "Index Status") => {
+                self.status = format!(
+                    "index · {} · {}",
+                    self.snapshot.active_source.as_str(),
+                    self.snapshot.source_detail
+                );
+            }
+            ("Index", "Force Rebuild") => {
+                self.resync_search();
+                self.apply_host_tick();
+                self.status = "index · refresh requested".into();
+            }
+            ("Help", "Search Syntax") => {
+                self.status =
+                    "syntax · space=AND · | =OR · ! =NOT · ext:rs · folder: · path:C:\\".into();
+            }
             ("Help", "About goz-gui...") | ("Help", "About") => {
                 self.dialogs
                     .show(crate::dialogs::DialogRequest::about(self.zh));
@@ -637,6 +795,47 @@ mod tests {
         let report = run_headless_smoke(&host, 3);
         assert!(report.contains("page=Search"), "{report}");
         assert!(report.contains("matches="), "{report}");
+    }
+
+    #[test]
+    fn arrow_move_and_enter_semantics() {
+        let host = Host::with_config(HostConfig {
+            data_source: DataSourceKind::Stub,
+            theme: "light".into(),
+            ..HostConfig::default()
+        });
+        let mut st = AppState::new(host);
+        st.submit_query("theme");
+        st.apply_host_tick();
+        std::thread::sleep(Duration::from_millis(100));
+        st.apply_host_tick();
+        assert!(!st.snapshot.results.is_empty());
+        st.select_result(Some(0));
+        st.move_selection(1);
+        assert_eq!(st.selected, Some(1.min(st.snapshot.results.len() - 1)));
+        st.move_selection(-10);
+        assert_eq!(st.selected, Some(0));
+        let opened = st.click_result_row(0);
+        assert!(!opened);
+        let opened = st.click_result_row(0);
+        assert!(opened);
+    }
+
+    #[test]
+    fn menu_copy_and_bookmark_wire() {
+        let host = Host::with_config(HostConfig {
+            data_source: DataSourceKind::Stub,
+            ..HostConfig::default()
+        });
+        let mut st = AppState::new(host);
+        st.submit_query("theme");
+        std::thread::sleep(Duration::from_millis(100));
+        st.apply_host_tick();
+        st.select_result(Some(0));
+        st.run_menu_command("Edit", "Copy");
+        assert!(!st.search_chrome.clipboard.is_empty());
+        st.run_menu_command("Edit", "Find...");
+        assert!(st.search_chrome.find_bar.visible);
     }
 
     #[test]

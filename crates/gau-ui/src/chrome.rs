@@ -334,6 +334,33 @@ pub fn type_label(name: &str, is_dir: bool) -> &'static str {
     }
 }
 
+/// 写入系统剪贴板（Windows：PowerShell Set-Clipboard；其它：仅返回提示）。
+pub fn copy_text_to_clipboard(text: &str) -> String {
+    if text.is_empty() {
+        return "clipboard · empty".into();
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        use std::process::Command;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        let script = format!("Set-Clipboard -Value '{}'", text.replace('\'', "''"));
+        match Command::new("powershell")
+            .args(["-NoProfile", "-NonInteractive", "-Command", &script])
+            .creation_flags(CREATE_NO_WINDOW)
+            .status()
+        {
+            Ok(st) if st.success() => format!("copied · {text}"),
+            Ok(st) => format!("clipboard failed · exit {st}"),
+            Err(e) => format!("clipboard error · {e}"),
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        format!("clipboard-hint · {text}")
+    }
+}
+
 /// 打开结果 / 所在路径（Windows 用 explorer；其它平台返回提示串）。
 pub fn activate_path(path: &str, open_containing: bool) -> String {
     let p = Path::new(path);

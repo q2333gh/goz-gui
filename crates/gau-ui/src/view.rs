@@ -96,6 +96,14 @@ impl Desktop {
             return;
         }
 
+        if mods.control && key.eq_ignore_ascii_case("l") {
+            self.state.search.focused = true;
+            self.state.search_chrome.find_bar.focused = false;
+            self.state.status = "search focused".into();
+            cx.notify();
+            return;
+        }
+
         if key.eq_ignore_ascii_case("f3") {
             self.state.find_next(!mods.shift);
             cx.notify();
@@ -108,8 +116,14 @@ impl Desktop {
             return;
         }
 
-        if mods.control && key.eq_ignore_ascii_case("a") && !self.state.search.focused {
+        if mods.control && key.eq_ignore_ascii_case("a") {
             self.state.select_all_results();
+            cx.notify();
+            return;
+        }
+
+        if mods.control && key.eq_ignore_ascii_case("c") {
+            self.state.copy_selection(!mods.shift);
             cx.notify();
             return;
         }
@@ -122,13 +136,57 @@ impl Desktop {
             return;
         }
 
-        if key.eq_ignore_ascii_case("enter") && !self.state.search.focused {
-            self.state.activate_selected(false);
+        // 方向键：在结果中移动（搜索保持可输入）
+        if key.eq_ignore_ascii_case("arrowdown") || key == "down" {
+            self.state.move_selection(1);
+            cx.notify();
+            return;
+        }
+        if key.eq_ignore_ascii_case("arrowup") || key == "up" {
+            self.state.move_selection(-1);
+            cx.notify();
+            return;
+        }
+        if key.eq_ignore_ascii_case("pageDown") || key.eq_ignore_ascii_case("pagedown") {
+            let page = (self.state.results_table.viewport_height
+                / self.state.results_table.row_height.max(1.0))
+            .floor() as isize;
+            self.state.move_selection(page.max(1));
+            cx.notify();
+            return;
+        }
+        if key.eq_ignore_ascii_case("pageUp") || key.eq_ignore_ascii_case("pageup") {
+            let page = (self.state.results_table.viewport_height
+                / self.state.results_table.row_height.max(1.0))
+            .floor() as isize;
+            self.state.move_selection(-page.max(1));
+            cx.notify();
+            return;
+        }
+        if key.eq_ignore_ascii_case("home") && !self.state.search.focused {
+            self.state
+                .select_result(if self.state.snapshot.results.is_empty() {
+                    None
+                } else {
+                    Some(0)
+                });
+            if let Some(0) = self.state.selected {
+                self.state.ensure_row_visible(0);
+            }
+            cx.notify();
+            return;
+        }
+        if key.eq_ignore_ascii_case("end") && !self.state.search.focused {
+            let n = self.state.snapshot.results.len();
+            if n > 0 {
+                self.state.select_result(Some(n - 1));
+                self.state.ensure_row_visible(n - 1);
+            }
             cx.notify();
             return;
         }
 
-        // 筛选栏：Ctrl+] / Ctrl+[ 在 Everything 里切 filter；列宽改用 Alt+] / Alt+[
+        // 筛选栏：Ctrl+] / Ctrl+[；列宽 Alt+] / Alt+[
         if mods.control && (key == "]" || key == "[") {
             self.state.search_chrome.cycle_filter(key == "]");
             let idx = self.state.search_chrome.filter_idx;
@@ -170,30 +228,38 @@ impl Desktop {
             return;
         }
 
-        if !self.state.search.focused {
-            return;
-        }
-
+        // Everything：Enter 打开选中项（搜索已实时更新）；Ctrl+Enter 推入历史
         if key.eq_ignore_ascii_case("enter") {
-            let q = self.state.search.text.clone();
-            self.state.submit_query(&q);
+            if mods.control {
+                let q = self.state.search.text.clone();
+                self.state.submit_query(&q);
+            } else {
+                self.state.activate_selected(mods.shift);
+            }
             cx.notify();
             return;
         }
 
         if key.eq_ignore_ascii_case("backspace") {
             self.state.search_backspace();
+            self.state.apply_host_tick();
             cx.notify();
             return;
         }
 
+        // 可打印字符始终进搜索框（即使刚点过结果行）
         if let Some(ch) = ev.keystroke.key_char.as_deref() {
+            let mut typed = false;
             for c in ch.chars() {
                 if !c.is_control() {
                     self.state.type_search_char(c);
+                    typed = true;
                 }
             }
-            cx.notify();
+            if typed {
+                self.state.apply_host_tick();
+                cx.notify();
+            }
         }
     }
 }
@@ -916,8 +982,7 @@ impl Desktop {
                             .on_mouse_down(
                                 MouseButton::Left,
                                 cx.listener(move |this, _, _, cx| {
-                                    this.state.select_result(Some(idx));
-                                    this.state.search_chrome.context_row = None;
+                                    this.state.click_result_row(idx);
                                     cx.notify();
                                 }),
                             )
@@ -1027,6 +1092,20 @@ impl Desktop {
                         .to_string()
                 };
                 let ty = type_label(&row.name, row.is_dir).to_string();
+                let find_hi = {
+                    let fb = &self.state.search_chrome.find_bar;
+                    let q = fb.query.trim();
+                    fb.visible
+                        && fb.highlight_all
+                        && !q.is_empty()
+                        && if fb.match_case {
+                            row.name.contains(q)
+                        } else {
+                            row.name
+                                .to_ascii_lowercase()
+                                .contains(&q.to_ascii_lowercase())
+                        }
+                };
                 let name_w = self
                     .state
                     .results_table
@@ -1064,7 +1143,13 @@ impl Desktop {
                         .gap(px(3.))
                         .text_size(px(9.))
                         .line_height(px(row_h))
-                        .bg(gpui_rgba(if selected { p.selected } else { p.window_bg }))
+                        .bg(gpui_rgba(if selected {
+                            p.selected
+                        } else if find_hi {
+                            p.hover
+                        } else {
+                            p.window_bg
+                        }))
                         .hover(|s| s.bg(gpui_rgba(p.hover)))
                         // Everything-dense: no per-row hairline (voidtools default).
                         .child(
@@ -1075,7 +1160,13 @@ impl Desktop {
                                 .text_color(gpui_rgba(p.ink_3))
                                 .child(if row.is_dir { "▸" } else { "·" }),
                         )
-                        .child(div().w(px(name_w)).truncate().child(name))
+                        .child(
+                            div()
+                                .w(px(name_w))
+                                .truncate()
+                                .text_color(gpui_rgba(if find_hi { p.accent } else { p.ink }))
+                                .child(name),
+                        )
                         .child(
                             div()
                                 .w(px(ext_w))
@@ -1116,8 +1207,7 @@ impl Desktop {
                         .on_mouse_down(
                             MouseButton::Left,
                             cx.listener(move |this, _, _, cx| {
-                                this.state.select_result(Some(idx));
-                                this.state.search_chrome.context_row = None;
+                                this.state.click_result_row(idx);
                                 cx.notify();
                             }),
                         )

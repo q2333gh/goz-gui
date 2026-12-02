@@ -9,3 +9,4 @@
 - 2026-12-02: Find bar + Type 列 + Edit 菜单下拉；12px 行密度保持
 - 2026-12-02: 搜索历史 flyout + Thumbnails 网格；Find/Type 保留
 - 2026-12-02: Everything 式横向筛选 chips（Audio/Document/…）
+- 2026-12-02: UX 修复：方向键/Enter 打开/Ctrl+C 剪贴板/双击/菜单接线/更快 tick
