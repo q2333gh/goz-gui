@@ -1,4 +1,4 @@
-# Manual / branch Windows runner: host tests + Chrome mock screenshot + best-effort gozd.
+# Manual / branch Windows runner: host tests + browser mock screenshot + best-effort gozd.
 name: windows-screenshot
 
 on:
@@ -24,55 +24,77 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
-  windows-backend-and-shot:
-    name: windows test + screenshot
+  windows-mock-shot:
+    name: windows mock screenshot
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
+      - name: Screenshot Argus mock (Edge/Chrome headless)
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $outDir = Join-Path $env:GITHUB_WORKSPACE "docs\screenshots"
+          New-Item -ItemType Directory -Force $outDir | Out-Null
+          $html = Join-Path $outDir "mock.html"
+          if (-not (Test-Path $html)) { throw "missing mock.html" }
+          $uri = ([Uri](Resolve-Path $html)).AbsoluteUri
+          $png = Join-Path $outDir "ci-windows-mock.png"
+          if (Test-Path $png) { Remove-Item $png -Force }
 
+          $browsers = @(
+            "${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe",
+            "${env:ProgramFiles}\Microsoft\Edge\Application\msedge.exe",
+            "${env:ProgramFiles}\Google\Chrome\Application\chrome.exe",
+            "${env:ProgramFiles(x86)}\Google\Chrome\Application\chrome.exe"
+          ) | Where-Object { $_ -and (Test-Path $_) }
+
+          if (-not $browsers) { throw "No Edge/Chrome found on runner" }
+          $browser = $browsers[0]
+          Write-Host "Using browser: $browser"
+          Write-Host "URI: $uri"
+          Write-Host "OUT: $png"
+
+          $argList = @(
+            "--headless=new",
+            "--disable-gpu",
+            "--no-sandbox",
+            "--hide-scrollbars",
+            "--window-size=1280,900",
+            "--screenshot=$png",
+            $uri
+          )
+          $p = Start-Process -FilePath $browser -ArgumentList $argList -PassThru -Wait -NoNewWindow
+          Write-Host "browser exit=$($p.ExitCode)"
+          Start-Sleep -Seconds 2
+          if (-not (Test-Path $png)) {
+            Get-ChildItem -Path $env:GITHUB_WORKSPACE -Filter "screenshot*.png" -Recurse -ErrorAction SilentlyContinue |
+              Select-Object -First 20 FullName, Length | Format-Table
+            throw "screenshot missing: $png"
+          }
+          Get-Item $png | Format-List Name, Length, FullName
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-argus-mock-png
+          path: docs/screenshots/ci-windows-mock.png
+          if-no-files-found: error
+          retention-days: 14
+
+  windows-backend:
+    name: windows host/ui/gozd
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: x86_64-pc-windows-msvc
-
       - uses: Swatinem/rust-cache@v2
-
-      # Screenshot first so UI mock artifacts exist even if GPUI compile fails.
-      - name: Screenshot Argus mock (Chrome headless)
-        shell: pwsh
-        run: |
-          $outDir = "docs/screenshots"
-          New-Item -ItemType Directory -Force $outDir | Out-Null
-          $html = (Resolve-Path "$outDir/mock.html").Path
-          $uri = ([Uri]$html).AbsoluteUri
-          $png = Join-Path (Resolve-Path $outDir) "ci-windows-mock.png"
-          $chromeCandidates = @(
-            "${env:ProgramFiles}\Google\Chrome\Application\chrome.exe",
-            "${env:ProgramFiles(x86)}\Google\Chrome\Application\chrome.exe",
-            "${env:LocalAppData}\Google\Chrome\Application\chrome.exe"
-          )
-          $chrome = $chromeCandidates | Where-Object { Test-Path $_ } | Select-Object -First 1
-          if (-not $chrome) {
-            Write-Host "Chrome not found; installing via winget…"
-            winget install --id Google.Chrome -e --accept-source-agreements --accept-package-agreements
-            Start-Sleep -Seconds 5
-            $chrome = $chromeCandidates | Where-Object { Test-Path $_ } | Select-Object -First 1
-          }
-          if (-not $chrome) { throw "Chrome still missing" }
-          & $chrome --headless=new --disable-gpu --hide-scrollbars --window-size=1280,900 `
-            --screenshot="$png" $uri
-          if (-not (Test-Path $png)) { throw "screenshot missing: $png" }
-          Copy-Item $png "$outDir/ci-windows-mock.png" -Force
-          Get-Item $png | Format-List Name, Length, FullName
-
-      - name: Test gau-host (pipe / stub backend)
+      - name: Test gau-host
         run: cargo test -p gau-host --all-targets
-
-      - name: Test gau-ui + headless shell + release build
+      - name: Test gau-ui + headless + release
         run: |
           cargo test -p gau-ui --all-targets
           cargo run -p gau-shell -- --headless --stub
           cargo build -p gau-shell --release
-
       - name: Best-effort gozd probe
         if: ${{ github.event_name != 'workflow_dispatch' || inputs.try_gozd }}
         continue-on-error: true
@@ -94,14 +116,10 @@ jobs:
           Pop-Location
           "gozd_probe_exit=$code" | Out-File -FilePath gozd-probe.txt -Encoding utf8
           Get-Content gozd-probe.txt
-
-      - name: Upload screenshots + probe log
+      - uses: actions/upload-artifact@v4
         if: always()
-        uses: actions/upload-artifact@v4
         with:
-          name: windows-argus-screenshots
-          path: |
-            docs/screenshots/ci-windows-mock.png
-            gozd-probe.txt
-          if-no-files-found: warn
+          name: windows-gozd-probe-log
+          path: gozd-probe.txt
+          if-no-files-found: ignore
           retention-days: 14
