@@ -259,12 +259,8 @@ impl AppState {
             self.results_table.selection.select_single(i);
             if let Some(r) = self.snapshot.results.get(i) {
                 self.preview.select_optional(Some(r.path.as_str()));
-                self.a11y.announce_selection(
-                    &r.name,
-                    &r.path,
-                    i,
-                    self.snapshot.results.len(),
-                );
+                self.a11y
+                    .announce_selection(&r.name, &r.path, i, self.snapshot.results.len());
             }
         } else {
             self.preview.select_optional(None);

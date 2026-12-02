@@ -27,4 +27,4 @@ Delta only — screenshot & planning docs for agents.
 
 - 计划：`goz-argus-ui-plan.md`
 - 合规：`argus-compliance-checklist.md`
-- 主题密度：`../resources/theme.json` → `resultRowHeight` 16
+- 主题密度：`../resources/theme.json` → `resultRowHeight` 16 · `resultHeaderHeight` 18

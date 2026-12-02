@@ -145,19 +145,20 @@
   .header, .row {
     height: 16px;
     display: grid;
-    grid-template-columns: 28px 160px minmax(0, 1fr) 56px;
-    gap: 4px;
+    grid-template-columns: 16px 168px minmax(0, 1fr) 56px;
+    gap: 6px;
     align-items: center;
     padding: 0 6px;
-    font-size: 12px;
+    font-size: 11px;
     line-height: 16px;
+    overflow: hidden;
   }
   .header {
-    height: 20px;
+    height: 18px;
     background: var(--layer-strong);
     border-bottom: 1px solid var(--stroke-strong);
     color: var(--ink-2);
-    font-size: 12px;
+    font-size: 11px;
   }
   .row.selected { background: var(--selected); }
   .cell {
@@ -168,7 +169,7 @@
   }
   .muted { color: var(--ink-2); }
   .mono { font-family: "Cascadia Mono", Consolas, monospace; font-size: 11px; }
-  .tag { font-size: 9px; color: var(--ink-3); letter-spacing: .04em; }
+  .ico { width: 12px; height: 12px; opacity: .75; display: block; }
   .status {
     height: 28px;
     display: flex;
@@ -234,27 +235,27 @@
           </div>
           <div class="row-area">
             <div class="rows">
-              <div class="row selected"><div class="tag">FILE</div><div class="cell">theme.json</div><div class="cell muted">C:\code\goz-gui\resources\theme.json</div><div class="mono muted">4.5 KB</div></div>
-              <div class="row"><div class="tag">FILE</div><div class="cell">regions.rs</div><div class="cell muted">C:\code\goz-gui\crates\gau-ui\src\regions.rs</div><div class="mono muted">6.1 KB</div></div>
-              <div class="row"><div class="tag">FILE</div><div class="cell">tables.rs</div><div class="cell muted">C:\code\goz-gui\crates\gau-ui\src\tables.rs</div><div class="mono muted">12 KB</div></div>
-              <div class="row"><div class="tag">FILE</div><div class="cell">pipe.rs</div><div class="cell muted">C:\code\goz-gui\crates\gau-host\src\pipe.rs</div><div class="mono muted">13 KB</div></div>
-              <div class="row"><div class="tag">DIR</div><div class="cell">gau-ui</div><div class="cell muted">C:\code\goz-gui\crates\gau-ui</div><div class="mono muted"></div></div>
-              <div class="row"><div class="tag">FILE</div><div class="cell">README.md</div><div class="cell muted">C:\code\goz-gui\README.md</div><div class="mono muted">8 KB</div></div>
-              <div class="row"><div class="tag">FILE</div><div class="cell">goz-gui.exe</div><div class="cell muted">C:\Program Files\goz-gui\goz-gui.exe</div><div class="mono muted">5.0 MB</div></div>
-              <div class="row"><div class="tag">FILE</div><div class="cell">gozd.exe</div><div class="cell muted">C:\Program Files\goz\gozd.exe</div><div class="mono muted">3.0 MB</div></div>
-              <div class="row"><div class="tag">DIR</div><div class="cell">Argus</div><div class="cell muted">C:\code\Argus</div><div class="mono muted"></div></div>
-              <div class="row"><div class="tag">FILE</div><div class="cell">motion.json</div><div class="cell muted">C:\code\goz-gui\resources\motion.json</div><div class="mono muted">1.2 KB</div></div>
-              <div class="row"><div class="tag">FILE</div><div class="cell">state.rs</div><div class="cell muted">C:\code\goz-gui\crates\gau-ui\src\state.rs</div><div class="mono muted">11 KB</div></div>
-              <div class="row"><div class="tag">FILE</div><div class="cell">view.rs</div><div class="cell muted">C:\code\goz-gui\crates\gau-ui\src\view.rs</div><div class="mono muted">45 KB</div></div>
-              <div class="row"><div class="tag">FILE</div><div class="cell">i18n.rs</div><div class="cell muted">C:\code\goz-gui\crates\gau-ui\src\i18n.rs</div><div class="mono muted">5.2 KB</div></div>
-              <div class="row"><div class="tag">FILE</div><div class="cell">scrollbar.rs</div><div class="cell muted">C:\code\goz-gui\crates\gau-ui\src\scrollbar.rs</div><div class="mono muted">2.1 KB</div></div>
-              <div class="row"><div class="tag">FILE</div><div class="cell">hotkey.rs</div><div class="cell muted">C:\code\goz-gui\crates\gau-host\src\hotkey.rs</div><div class="mono muted">1.8 KB</div></div>
-              <div class="row"><div class="tag">DIR</div><div class="cell">resources</div><div class="cell muted">C:\code\goz-gui\resources</div><div class="mono muted"></div></div>
-              <div class="row"><div class="tag">FILE</div><div class="cell">app.json</div><div class="cell muted">C:\code\goz-gui\resources\app.json</div><div class="mono muted">0.4 KB</div></div>
-              <div class="row"><div class="tag">FILE</div><div class="cell">zh-CN.json</div><div class="cell muted">C:\code\goz-gui\locales\zh-CN.json</div><div class="mono muted">1.1 KB</div></div>
-              <div class="row"><div class="tag">FILE</div><div class="cell">en.json</div><div class="cell muted">C:\code\goz-gui\locales\en.json</div><div class="mono muted">1.0 KB</div></div>
-              <div class="row"><div class="tag">FILE</div><div class="cell">lib.rs</div><div class="cell muted">C:\code\goz-gui\crates\gau-host\src\lib.rs</div><div class="mono muted">20 KB</div></div>
-              <div class="row"><div class="tag">DIR</div><div class="cell">legacy</div><div class="cell muted">C:\code\goz-gui\legacy</div><div class="mono muted"></div></div>
+              <div class="row selected"><div><svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M4 1.5h5l3 3V14.5H4z"/><path d="M9 1.5V5h3"/></svg></div><div class="cell">theme.json</div><div class="cell muted">C:\code\goz-gui\resources\theme.json</div><div class="mono muted">4.5 KB</div></div>
+              <div class="row"><div><svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M4 1.5h5l3 3V14.5H4z"/><path d="M9 1.5V5h3"/></svg></div><div class="cell">regions.rs</div><div class="cell muted">C:\code\goz-gui\crates\gau-ui\src\regions.rs</div><div class="mono muted">6.1 KB</div></div>
+              <div class="row"><div><svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M4 1.5h5l3 3V14.5H4z"/><path d="M9 1.5V5h3"/></svg></div><div class="cell">tables.rs</div><div class="cell muted">C:\code\goz-gui\crates\gau-ui\src\tables.rs</div><div class="mono muted">12 KB</div></div>
+              <div class="row"><div><svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M4 1.5h5l3 3V14.5H4z"/><path d="M9 1.5V5h3"/></svg></div><div class="cell">pipe.rs</div><div class="cell muted">C:\code\goz-gui\crates\gau-host\src\pipe.rs</div><div class="mono muted">13 KB</div></div>
+              <div class="row"><div><svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M2 4h4l1.2 1.2H14V13H2z"/></svg></div><div class="cell">gau-ui</div><div class="cell muted">C:\code\goz-gui\crates\gau-ui</div><div class="mono muted"></div></div>
+              <div class="row"><div><svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M4 1.5h5l3 3V14.5H4z"/><path d="M9 1.5V5h3"/></svg></div><div class="cell">README.md</div><div class="cell muted">C:\code\goz-gui\README.md</div><div class="mono muted">8 KB</div></div>
+              <div class="row"><div><svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M4 1.5h5l3 3V14.5H4z"/><path d="M9 1.5V5h3"/></svg></div><div class="cell">goz-gui.exe</div><div class="cell muted">C:\Program Files\goz-gui\goz-gui.exe</div><div class="mono muted">5.0 MB</div></div>
+              <div class="row"><div><svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M4 1.5h5l3 3V14.5H4z"/><path d="M9 1.5V5h3"/></svg></div><div class="cell">gozd.exe</div><div class="cell muted">C:\Program Files\goz\gozd.exe</div><div class="mono muted">3.0 MB</div></div>
+              <div class="row"><div><svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M2 4h4l1.2 1.2H14V13H2z"/></svg></div><div class="cell">Argus</div><div class="cell muted">C:\code\Argus</div><div class="mono muted"></div></div>
+              <div class="row"><div><svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M4 1.5h5l3 3V14.5H4z"/><path d="M9 1.5V5h3"/></svg></div><div class="cell">motion.json</div><div class="cell muted">C:\code\goz-gui\resources\motion.json</div><div class="mono muted">1.2 KB</div></div>
+              <div class="row"><div><svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M4 1.5h5l3 3V14.5H4z"/><path d="M9 1.5V5h3"/></svg></div><div class="cell">state.rs</div><div class="cell muted">C:\code\goz-gui\crates\gau-ui\src\state.rs</div><div class="mono muted">11 KB</div></div>
+              <div class="row"><div><svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M4 1.5h5l3 3V14.5H4z"/><path d="M9 1.5V5h3"/></svg></div><div class="cell">view.rs</div><div class="cell muted">C:\code\goz-gui\crates\gau-ui\src\view.rs</div><div class="mono muted">45 KB</div></div>
+              <div class="row"><div><svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M4 1.5h5l3 3V14.5H4z"/><path d="M9 1.5V5h3"/></svg></div><div class="cell">i18n.rs</div><div class="cell muted">C:\code\goz-gui\crates\gau-ui\src\i18n.rs</div><div class="mono muted">5.2 KB</div></div>
+              <div class="row"><div><svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M4 1.5h5l3 3V14.5H4z"/><path d="M9 1.5V5h3"/></svg></div><div class="cell">scrollbar.rs</div><div class="cell muted">C:\code\goz-gui\crates\gau-ui\src\scrollbar.rs</div><div class="mono muted">2.1 KB</div></div>
+              <div class="row"><div><svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M4 1.5h5l3 3V14.5H4z"/><path d="M9 1.5V5h3"/></svg></div><div class="cell">hotkey.rs</div><div class="cell muted">C:\code\goz-gui\crates\gau-host\src\hotkey.rs</div><div class="mono muted">1.8 KB</div></div>
+              <div class="row"><div><svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M2 4h4l1.2 1.2H14V13H2z"/></svg></div><div class="cell">resources</div><div class="cell muted">C:\code\goz-gui\resources</div><div class="mono muted"></div></div>
+              <div class="row"><div><svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M4 1.5h5l3 3V14.5H4z"/><path d="M9 1.5V5h3"/></svg></div><div class="cell">app.json</div><div class="cell muted">C:\code\goz-gui\resources\app.json</div><div class="mono muted">0.4 KB</div></div>
+              <div class="row"><div><svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M4 1.5h5l3 3V14.5H4z"/><path d="M9 1.5V5h3"/></svg></div><div class="cell">zh-CN.json</div><div class="cell muted">C:\code\goz-gui\locales\zh-CN.json</div><div class="mono muted">1.1 KB</div></div>
+              <div class="row"><div><svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M4 1.5h5l3 3V14.5H4z"/><path d="M9 1.5V5h3"/></svg></div><div class="cell">en.json</div><div class="cell muted">C:\code\goz-gui\locales\en.json</div><div class="mono muted">1.0 KB</div></div>
+              <div class="row"><div><svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M4 1.5h5l3 3V14.5H4z"/><path d="M9 1.5V5h3"/></svg></div><div class="cell">lib.rs</div><div class="cell muted">C:\code\goz-gui\crates\gau-host\src\lib.rs</div><div class="mono muted">20 KB</div></div>
+              <div class="row"><div><svg class="ico" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M2 4h4l1.2 1.2H14V13H2z"/></svg></div><div class="cell">legacy</div><div class="cell muted">C:\code\goz-gui\legacy</div><div class="mono muted"></div></div>
             </div>
             <div class="scrollbar"><div class="thumb"></div></div>
           </div>

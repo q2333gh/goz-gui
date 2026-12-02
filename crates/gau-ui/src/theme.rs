@@ -289,7 +289,7 @@ mod tests {
         assert_eq!(dimension_f32("unit"), 16.);
         assert_eq!(dimension_f32("toolbarHeight"), 48.);
         assert_eq!(dimension_f32("resultRowHeight"), 16.);
-        assert_eq!(dimension_f32("resultHeaderHeight"), 20.);
+        assert_eq!(dimension_f32("resultHeaderHeight"), 18.);
         assert_eq!(font_size(), 13.);
         assert_eq!(radius::CONTROL, 4.);
         assert_eq!(radius::FLYOUT, 8.);

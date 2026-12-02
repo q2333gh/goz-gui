@@ -23,7 +23,9 @@ impl ScrollbarMetrics {
             return None;
         }
         let ratio = (viewport_height / content_height).clamp(0.05, 1.0);
-        let thumb_height = (track_height * ratio).max(Self::MIN_THUMB).min(track_height);
+        let thumb_height = (track_height * ratio)
+            .max(Self::MIN_THUMB)
+            .min(track_height);
         let max_scroll = (content_height - viewport_height).max(1.0);
         let travel = (track_height - thumb_height).max(0.0);
         let thumb_y = (scroll_y / max_scroll).clamp(0.0, 1.0) * travel;

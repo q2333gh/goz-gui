@@ -18,8 +18,8 @@ use crate::regions::RegionKind;
 use crate::scrollbar::ScrollbarMetrics;
 use crate::state::AppState;
 use crate::theme::{
-    control, dimension_f32, font_mono, font_sans, font_size, line_height_factor, nav_rail_width_f32,
-    radius, Palette, Rgba, ThemeMode,
+    control, dimension_f32, font_mono, font_sans, font_size, line_height_factor,
+    nav_rail_width_f32, radius, Palette, Rgba, ThemeMode,
 };
 use crate::window_chrome::BackdropKind;
 
@@ -291,9 +291,7 @@ impl Desktop {
                         cx.listener(|this, _, window, cx| {
                             this.state.search.focused = true;
                             window.focus(&this.focus);
-                            this.state
-                                .regions
-                                .invalidate(RegionKind::Toolbar, "focus");
+                            this.state.regions.invalidate(RegionKind::Toolbar, "focus");
                             cx.notify();
                         }),
                     ),
@@ -500,7 +498,6 @@ impl Desktop {
                 } else {
                     format_size(row.size)
                 };
-                let glyph = if row.is_dir { "DIR" } else { "FILE" };
                 let name_w = self
                     .state
                     .results_table
@@ -525,10 +522,10 @@ impl Desktop {
                         // Everything-dense: no per-row hairline (voidtools default).
                         .child(
                             div()
-                                .w(px(28.))
-                                .text_size(px(9.))
+                                .w(px(16.))
+                                .text_size(px(10.))
                                 .text_color(gpui_rgba(p.ink_3))
-                                .child(glyph),
+                                .child(if row.is_dir { "▸" } else { "·" }),
                         )
                         .child(div().w(px(name_w)).child(name))
                         .child(
@@ -635,7 +632,7 @@ impl Desktop {
             .border_color(gpui_rgba(p.stroke_strong))
             .text_size(px(12.))
             .text_color(gpui_rgba(p.ink_2))
-            .child(div().w(px(28.)))
+            .child(div().w(px(16.)))
             .child(
                 div()
                     .id("h-name")
@@ -862,11 +859,7 @@ impl Desktop {
             .first()
             .map(|(_, c)| c.clone())
             .unwrap_or_else(|| "off".into());
-        let backdrop = self
-            .state
-            .chrome
-            .effective_backdrop(false)
-            .as_str();
+        let backdrop = self.state.chrome.effective_backdrop(false).as_str();
         div()
             .id("settings")
             .flex_1()
@@ -938,21 +931,16 @@ impl Desktop {
                     this.state.apply_settings();
                 },
             ))
-            .child(self.settings_row(
-                "set-backdrop",
-                "Backdrop",
-                backdrop,
-                p,
-                cx,
-                |this, _| {
+            .child(
+                self.settings_row("set-backdrop", "Backdrop", backdrop, p, cx, |this, _| {
                     this.state.chrome.backdrop = match this.state.chrome.backdrop {
                         BackdropKind::Mica => BackdropKind::Opaque,
                         BackdropKind::Opaque => BackdropKind::Mica,
                     };
                     this.state.status =
                         format!("backdrop · {}", this.state.chrome.backdrop.as_str());
-                },
-            ))
+                }),
+            )
             .child(
                 div()
                     .text_color(gpui_rgba(p.ink_3))
@@ -1105,9 +1093,7 @@ impl Desktop {
                                         .on_mouse_down(
                                             MouseButton::Left,
                                             cx.listener(|this, _, _, cx| {
-                                                this.state
-                                                    .dialogs
-                                                    .close(DialogOutcome::Cancelled);
+                                                this.state.dialogs.close(DialogOutcome::Cancelled);
                                                 cx.notify();
                                             }),
                                         )
@@ -1125,9 +1111,7 @@ impl Desktop {
                                         .on_mouse_down(
                                             MouseButton::Left,
                                             cx.listener(|this, _, _, cx| {
-                                                this.state
-                                                    .dialogs
-                                                    .close(DialogOutcome::Confirmed);
+                                                this.state.dialogs.close(DialogOutcome::Confirmed);
                                                 cx.notify();
                                             }),
                                         ),
