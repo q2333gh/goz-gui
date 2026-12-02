@@ -119,10 +119,7 @@ pub fn collect_result_pages(
 pub fn probe() -> Option<String> {
     #[cfg(windows)]
     {
-        match session_hello() {
-            Ok(detail) => Some(detail),
-            Err(_) => None,
-        }
+        session_hello().ok()
     }
     #[cfg(not(windows))]
     {

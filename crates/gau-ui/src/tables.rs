@@ -304,7 +304,7 @@ impl Default for VirtualTableState {
     fn default() -> Self {
         Self {
             scroll_y: 0.0,
-            // Everything dense ≈ listview_item_high 15–16（voidtools forum）。
+            // Everything dense ≈ listview_item_high 15（voidtools forum /listview_item_high=15）。
             row_height: crate::theme::dimension_f32("resultRowHeight"),
             viewport_height: 480.0,
             columns: search_columns(),

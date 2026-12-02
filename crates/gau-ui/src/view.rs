@@ -500,31 +500,35 @@ impl Desktop {
                     .results_table
                     .displayed_width("size", std::time::Instant::now())
                     .unwrap_or(88.0);
+                let row_h = self.state.results_table.row_height;
                 list = list.child(
                     div()
                         .id(("row", idx))
-                        .h(px(self.state.results_table.row_height))
+                        .h(px(row_h))
                         .w_full()
-                        .px(px(8.))
+                        .px(px(4.))
                         .flex()
                         .items_center()
-                        .gap(px(6.))
+                        .gap(px(4.))
+                        .text_size(px(11.))
+                        .line_height(px(row_h))
                         .bg(gpui_rgba(if selected { p.selected } else { p.window_bg }))
                         .hover(|s| s.bg(gpui_rgba(p.hover)))
                         // Everything-dense: no per-row hairline (voidtools default).
                         .child(
                             div()
-                                .w(px(16.))
+                                .w(px(12.))
                                 .text_size(px(10.))
+                                .line_height(px(row_h))
                                 .text_color(gpui_rgba(p.ink_3))
                                 .child(if row.is_dir { "▸" } else { "·" }),
                         )
-                        .child(div().w(px(name_w)).child(name))
+                        .child(div().w(px(name_w)).truncate().child(name))
                         .child(
                             div()
                                 .flex_1()
                                 .text_color(gpui_rgba(p.ink_2))
-                                .overflow_hidden()
+                                .truncate()
                                 .child(path),
                         )
                         .child(
@@ -532,6 +536,7 @@ impl Desktop {
                                 .w(px(size_w))
                                 .text_color(gpui_rgba(p.ink_2))
                                 .font_family(font_mono())
+                                .text_size(px(11.))
                                 .child(size),
                         )
                         .on_mouse_down(
@@ -610,20 +615,22 @@ impl Desktop {
             .results_table
             .displayed_width("size", std::time::Instant::now())
             .unwrap_or(88.0);
+        let header_h = dimension_f32("resultHeaderHeight");
         div()
             .id("col-header")
-            .h(px(dimension_f32("resultHeaderHeight")))
+            .h(px(header_h))
             .w_full()
-            .px(px(8.))
+            .px(px(4.))
             .flex()
             .items_center()
-            .gap(px(6.))
+            .gap(px(4.))
             .bg(gpui_rgba(p.layer_strong))
             .border_b_1()
             .border_color(gpui_rgba(p.stroke_strong))
-            .text_size(px(12.))
+            .text_size(px(11.))
+            .line_height(px(header_h))
             .text_color(gpui_rgba(p.ink_2))
-            .child(div().w(px(16.)))
+            .child(div().w(px(12.)))
             .child(
                 div()
                     .id("h-name")

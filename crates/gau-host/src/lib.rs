@@ -306,18 +306,21 @@ pub struct Host {
 
 impl Host {
     pub fn with_config(cfg: HostConfig) -> Self {
-        let mut snap = UiSnapshot::default();
-        snap.configured_source = cfg.data_source;
-        snap.theme = cfg.theme.clone();
         let active = resolve_active(cfg.data_source);
-        snap.active_source = active.0;
-        snap.source_detail = active.1;
-        snap.gozd_ready = active.0 == DataSourceKind::Gozd;
         // 空查询也给 stub 示范行，便于首屏有表。
         let (rows, ms) = stub_search("");
-        snap.results = rows;
-        snap.match_count = snap.results.len() as u64;
-        snap.search_ms = ms;
+        let match_count = rows.len() as u64;
+        let snap = UiSnapshot {
+            configured_source: cfg.data_source,
+            theme: cfg.theme.clone(),
+            active_source: active.0,
+            source_detail: active.1,
+            gozd_ready: active.0 == DataSourceKind::Gozd,
+            results: rows,
+            match_count,
+            search_ms: ms,
+            ..Default::default()
+        };
         Self {
             inner: Arc::new(Mutex::new(HostInner {
                 cfg,
