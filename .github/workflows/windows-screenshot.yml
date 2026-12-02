@@ -1,19 +1,17 @@
-# Manual / branch Windows runner: host tests + browser mock screenshot + best-effort gozd.
+# Windows browser mock shot (fast). Full host/gozd probe only on workflow_dispatch.
 name: windows-screenshot
 
 on:
   workflow_dispatch:
     inputs:
       try_gozd:
-        description: "Best-effort build/start gozd and probe pipe"
+        description: "Also run Windows host tests + best-effort gozd probe"
         type: boolean
         default: true
   push:
     branches: ["cursor/**"]
     paths:
       - "docs/screenshots/mock.html"
-      - "crates/**"
-      - "resources/**"
       - ".github/workflows/windows-screenshot.yml"
 
 concurrency:
@@ -22,6 +20,7 @@ concurrency:
 
 env:
   CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: 0
 
 jobs:
   windows-mock-shot:
@@ -80,8 +79,10 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
+  # Heavy job: only when manually dispatched (avoids duplicating ci.yml Windows cargo).
   windows-backend:
     name: windows host/ui/gozd
+    if: github.event_name == 'workflow_dispatch'
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
@@ -89,15 +90,15 @@ jobs:
         with:
           targets: x86_64-pc-windows-msvc
       - uses: Swatinem/rust-cache@v2
-      - name: Test gau-host
-        run: cargo test -p gau-host --all-targets
-      - name: Test gau-ui + headless + release
+        with:
+          shared-key: windows-workspace
+      - name: Test gau-host / gau-ui + headless
         run: |
+          cargo test -p gau-host --all-targets
           cargo test -p gau-ui --all-targets
           cargo run -p gau-shell -- --headless --stub
-          cargo build -p gau-shell --release
       - name: Best-effort gozd probe
-        if: ${{ github.event_name != 'workflow_dispatch' || inputs.try_gozd }}
+        if: ${{ inputs.try_gozd }}
         continue-on-error: true
         shell: pwsh
         run: |

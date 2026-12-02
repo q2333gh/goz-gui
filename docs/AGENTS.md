@@ -21,7 +21,10 @@ Delta only — screenshot & planning docs for agents.
 
 1. **Cloud Linux（常用）**：skill `cloud-chrome-screenshot` → `/cursor/stores/user/skills/cloud-chrome-screenshot/SKILL.md`  
    - 对含 `mock.html` 的目录起 `python3 -m http.server`，Chrome `--headless=new` 截到 `latest.png`（`timeout` + 校验文件大小）。
-2. **Windows Actions**：`.github/workflows/windows-screenshot.yml`（Chrome mock → `ci-windows-mock.png` 等；`workflow_dispatch` / `cursor/**` 相关路径 push）。
+2. **Windows Actions**：`.github/workflows/windows-screenshot.yml`  
+   - push（仅 `mock.html` / 本 workflow）：Edge/Chrome mock → `ci-windows-mock.png`（快）  
+   - `workflow_dispatch`：可选 host/ui + gozd 探针（重；勿每次 push 跑）  
+   - 日常 Windows clippy/test 由 `ci.yml` 承担；cursor 分支不打 release 制品。
 
 ## Pointers
 
