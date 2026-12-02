@@ -37,7 +37,8 @@ jobs:
           New-Item -ItemType Directory -Force $outDir | Out-Null
           $html = Join-Path $outDir "mock.html"
           if (-not (Test-Path $html)) { throw "missing mock.html" }
-          $uri = ([Uri](Resolve-Path $html)).AbsoluteUri
+          $htmlPath = (Resolve-Path $html).Path
+          $uri = ([System.Uri]$htmlPath).AbsoluteUri
           $png = Join-Path $outDir "ci-windows-mock.png"
           if (Test-Path $png) { Remove-Item $png -Force }
 
