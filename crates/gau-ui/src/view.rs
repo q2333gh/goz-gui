@@ -458,7 +458,11 @@ impl Desktop {
             .border_b_1()
             .border_color(gpui_rgba(p.stroke))
             .text_size(px(11.))
-            .child(div().text_color(gpui_rgba(p.ink_2)).child("Find in results"))
+            .child(
+                div()
+                    .text_color(gpui_rgba(p.ink_2))
+                    .child("Find in results"),
+            )
             .child(
                 div()
                     .id("find-input")
@@ -802,6 +806,140 @@ impl Desktop {
     }
 
     fn render_results(&self, p: Palette, cx: &mut Context<Self>) -> impl IntoElement {
+        if self.state.search_chrome.results_view == ResultsView::Thumbnails {
+            return self.render_thumbnails(p, cx).into_any_element();
+        }
+        self.render_details(p, cx).into_any_element()
+    }
+
+    fn render_thumbnails(&self, p: Palette, cx: &mut Context<Self>) -> impl IntoElement {
+        let total = self.state.snapshot.results.len();
+        const COLS: usize = 6;
+        const CELL: f32 = 88.0;
+        let rows = total.div_ceil(COLS).max(1);
+        let content_h = rows as f32 * (CELL + 8.0);
+        let viewport_h = self.state.results_table.viewport_height;
+        let scroll_y = self.state.results_table.scroll_y;
+        let bar = ScrollbarMetrics::compute(content_h, viewport_h, scroll_y, viewport_h);
+        let first_row = ((scroll_y / (CELL + 8.0)) as usize).saturating_sub(1);
+        let visible_rows = ((viewport_h / (CELL + 8.0)) as usize + 3).max(4);
+        let end_row = (first_row + visible_rows).min(rows);
+
+        let mut grid = div()
+            .id("thumb-grid")
+            .flex_1()
+            .flex()
+            .flex_col()
+            .gap(px(8.))
+            .p(px(8.))
+            .overflow_hidden();
+
+        for r in first_row..end_row {
+            let mut row_el = div().id(("thumb-row", r)).w_full().flex().gap(px(8.));
+            for c in 0..COLS {
+                let idx = r * COLS + c;
+                if let Some(item) = self.state.snapshot.results.get(idx) {
+                    let selected = self.state.results_table.selection.contains(idx);
+                    let name = item.name.clone();
+                    let glyph = if item.is_dir { "▸" } else { "▢" };
+                    row_el = row_el.child(
+                        div()
+                            .id(("thumb", idx))
+                            .w(px(CELL))
+                            .h(px(CELL))
+                            .rounded(px(radius::CARD))
+                            .border_1()
+                            .border_color(gpui_rgba(if selected { p.accent } else { p.stroke }))
+                            .bg(gpui_rgba(if selected { p.selected } else { p.control }))
+                            .flex()
+                            .flex_col()
+                            .items_center()
+                            .justify_center()
+                            .gap(px(4.))
+                            .child(
+                                div()
+                                    .text_size(px(22.))
+                                    .text_color(gpui_rgba(p.ink_2))
+                                    .child(glyph),
+                            )
+                            .child(
+                                div()
+                                    .w(px(CELL - 12.))
+                                    .px(px(4.))
+                                    .text_size(px(10.))
+                                    .text_color(gpui_rgba(p.ink))
+                                    .truncate()
+                                    .child(name),
+                            )
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(move |this, _, _, cx| {
+                                    this.state.select_result(Some(idx));
+                                    this.state.search_chrome.context_row = None;
+                                    cx.notify();
+                                }),
+                            )
+                            .on_mouse_down(
+                                MouseButton::Right,
+                                cx.listener(move |this, _, _, cx| {
+                                    this.state.select_result(Some(idx));
+                                    this.state.search_chrome.context_row = Some(idx);
+                                    cx.notify();
+                                }),
+                            ),
+                    );
+                }
+            }
+            grid = grid.child(row_el);
+        }
+
+        let mut row_area = div().id("thumb-area").flex().flex_1().min_h(px(0.));
+        row_area = row_area.child(grid.flex_1());
+        if let Some(m) = bar {
+            row_area = row_area.child(
+                div()
+                    .id("thumb-scroll")
+                    .w(px(ScrollbarMetrics::WIDTH))
+                    .h_full()
+                    .relative()
+                    .bg(gpui_rgba(p.layer))
+                    .child(
+                        div()
+                            .id("thumb-thumb")
+                            .absolute()
+                            .top(px(m.thumb_y))
+                            .left(px(1.))
+                            .w(px(m.thumb_width - 2.))
+                            .h(px(m.thumb_height))
+                            .rounded(px(radius::CONTROL))
+                            .bg(gpui_rgba(p.stroke_strong)),
+                    ),
+            );
+        }
+
+        div()
+            .id("results-thumbs")
+            .flex_1()
+            .flex()
+            .flex_col()
+            .min_h(px(0.))
+            .min_w(px(0.))
+            .child(row_area)
+            .on_scroll_wheel(cx.listener(|this, ev: &ScrollWheelEvent, _, cx| {
+                if !this.state.results_table.scroll_isolate.isolate_vertical {
+                    return;
+                }
+                let dy = f32::from(ev.delta.pixel_delta(px(1.)).y);
+                let total = this.state.snapshot.results.len();
+                this.state.results_table.scroll_by(-dy, total);
+                this.state
+                    .regions
+                    .invalidate(RegionKind::TableBody, "scroll");
+                cx.notify();
+            }))
+    }
+
+    fn render_details(&self, p: Palette, cx: &mut Context<Self>) -> impl IntoElement {
         let total = self.state.snapshot.results.len();
         let win = self.state.results_table.window(total);
         let content_h = total as f32 * self.state.results_table.row_height;
@@ -1661,16 +1799,76 @@ impl Desktop {
         )
     }
 
-    fn render_flyout(&self, p: Palette, cx: &mut Context<Self>) -> Option<impl IntoElement> {
+    fn render_flyout(&self, p: Palette, cx: &mut Context<Self>) -> Option<gpui::AnyElement> {
         if !self.state.flyout.open {
             return None;
         }
         debug_assert!(!self.state.flyout.style.drop_shadow);
+        let kind = self.state.flyout.anchor_label.as_str();
+        let top = TITLEBAR_HEIGHT
+            + 22.0
+            + dimension_f32("toolbarHeight")
+            + if self.state.search_chrome.find_bar.visible {
+                28.0
+            } else {
+                0.0
+            };
+        if kind == "history" {
+            let mut panel = div()
+                .id("history-flyout")
+                .absolute()
+                .top(px(top))
+                .left(px(nav_rail_width_f32() + 80.))
+                .min_w(px(220.))
+                .max_w(px(360.))
+                .p(px(6.))
+                .rounded(px(radius::FLYOUT))
+                .bg(gpui_rgba(p.layer_strong))
+                .border_1()
+                .border_color(gpui_rgba(p.stroke_strong))
+                .flex()
+                .flex_col()
+                .gap(px(2.))
+                .z_index(40);
+            if self.state.search_chrome.history.is_empty() {
+                panel = panel.child(
+                    div()
+                        .h(px(28.))
+                        .px(px(10.))
+                        .text_color(gpui_rgba(p.ink_3))
+                        .child("No history"),
+                );
+            } else {
+                for (i, q) in self.state.search_chrome.history.iter().take(16).enumerate() {
+                    let q = q.clone();
+                    panel = panel.child(
+                        div()
+                            .id(("hist", i))
+                            .h(px(26.))
+                            .px(px(10.))
+                            .rounded(px(radius::CONTROL))
+                            .flex()
+                            .items_center()
+                            .hover(|s| s.bg(gpui_rgba(p.hover)))
+                            .child(q.clone())
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(move |this, _, _, cx| {
+                                    this.state.submit_query(&q);
+                                    this.state.flyout.dismiss();
+                                    cx.notify();
+                                }),
+                            ),
+                    );
+                }
+            }
+            return Some(panel.into_any_element());
+        }
         Some(
             div()
                 .id("theme-flyout")
                 .absolute()
-                .top(px(TITLEBAR_HEIGHT + dimension_f32("toolbarHeight")))
+                .top(px(top))
                 .right(px(12.))
                 .w(px(160.))
                 .p(px(6.))
@@ -1706,7 +1904,8 @@ impl Desktop {
                                     }),
                                 )
                         }),
-                ),
+                )
+                .into_any_element(),
         )
     }
 }

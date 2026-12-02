@@ -142,8 +142,13 @@ impl Default for SearchChrome {
             match_case: false,
             match_path: false,
             filter_idx: 0,
-            history: Vec::new(),
-            history_pos: None,
+            history: vec![
+                "theme".into(),
+                "ext:rs".into(),
+                "folder:".into(),
+                "goz".into(),
+            ],
+            history_pos: Some(0),
             left_dock: LeftDock::None,
             results_view: ResultsView::Details,
             context_row: None,
@@ -273,8 +278,7 @@ pub fn find_in_names(
         if match_case {
             name.contains(q)
         } else {
-            name.to_ascii_lowercase()
-                .contains(&q.to_ascii_lowercase())
+            name.to_ascii_lowercase().contains(&q.to_ascii_lowercase())
         }
     };
     if forward {
@@ -418,14 +422,8 @@ mod tests {
     #[test]
     fn find_wraps_forward() {
         let names = ["alpha", "theme.json", "beta"];
-        assert_eq!(
-            find_in_names(names, "theme", false, Some(0), true),
-            Some(1)
-        );
-        assert_eq!(
-            find_in_names(names, "a", false, Some(2), true),
-            Some(0)
-        );
+        assert_eq!(find_in_names(names, "theme", false, Some(0), true), Some(1));
+        assert_eq!(find_in_names(names, "a", false, Some(2), true), Some(0));
     }
 
     #[test]
