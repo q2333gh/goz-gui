@@ -240,11 +240,15 @@ pub fn activate_path(path: &str, open_containing: bool) -> String {
             if let Some(parent) = p.parent() {
                 cmd.arg(format!("/select,{}", p.display()));
                 let _ = cmd.creation_flags(CREATE_NO_WINDOW).spawn();
-                return format!("open-path · {}", parent.display());
+                format!("open-path · {}", parent.display())
+            } else {
+                let _ = cmd.arg(path).creation_flags(CREATE_NO_WINDOW).spawn();
+                format!("open · {path}")
             }
+        } else {
+            let _ = cmd.arg(path).creation_flags(CREATE_NO_WINDOW).spawn();
+            format!("open · {path}")
         }
-        let _ = cmd.arg(path).creation_flags(CREATE_NO_WINDOW).spawn();
-        return format!("open · {path}");
     }
     #[cfg(not(windows))]
     {
@@ -285,8 +289,10 @@ mod tests {
 
     #[test]
     fn compose_filter_and_query() {
-        let mut c = SearchChrome::default();
-        c.filter_idx = 5; // Folder
+        let c = SearchChrome {
+            filter_idx: 5, // Folder
+            ..Default::default()
+        };
         assert_eq!(c.compose_query(""), "folder:");
         assert_eq!(c.compose_query("src"), "folder: src");
     }
