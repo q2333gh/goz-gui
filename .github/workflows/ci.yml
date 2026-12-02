@@ -1,41 +1,58 @@
-name: CI
+name: ci
 
 on:
   push:
-    branches: [main]
+    branches: [main, "cursor/**"]
   pull_request:
+    branches: [main]
 
-permissions:
-  contents: read
-
-# A newer push to the same branch or pull request supersedes a running check.
 concurrency:
-  group: ci-${{ github.ref }}
+  group: ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true
 
 env:
   CARGO_TERM_COLOR: always
+  RUSTFLAGS: -D warnings
 
 jobs:
-  check:
+  linux:
+    name: linux host + ui logic + headless
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo fmt --all -- --check
+      - run: cargo test -p gau-host --all-targets
+      - run: cargo test -p gau-ui --all-targets
+      - run: cargo run -p gau-shell -- --headless --stub
+
+  windows:
+    name: windows clippy / test / build
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
-
-      # rustup takes the channel and the rustfmt and clippy components from
-      # rust-toolchain.toml.
-      - name: Install the toolchain from rust-toolchain.toml
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+          targets: x86_64-pc-windows-msvc
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo fmt --all -- --check
+      - run: cargo clippy --workspace --all-targets -- -D warnings
+      - run: cargo test --workspace --all-targets
+      - run: cargo build -p gau-shell --release
+      - run: cargo run -p gau-shell --release -- --headless --stub
+      - name: Stage dist
+        shell: pwsh
         run: |
-          rustup toolchain install
-          rustc --version
-
-      - uses: Swatinem/rust-cache@v2 # after the toolchain: keyed off the rustc version
-
-      - name: Format
-        run: cargo fmt --check
-
-      - name: Clippy
-        run: cargo clippy --locked --all-targets -- -D warnings
-
-      - name: Test
-        run: cargo test --locked
+          New-Item -ItemType Directory -Force dist | Out-Null
+          Copy-Item target\release\goz-gui.exe dist\goz-gui.exe
+      - uses: actions/upload-artifact@v4
+        if: github.event_name == 'push'
+        with:
+          name: goz-gui-windows-x86_64
+          path: dist/goz-gui.exe
+          if-no-files-found: error
+          retention-days: 14

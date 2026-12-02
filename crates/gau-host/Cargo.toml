@@ -1,0 +1,15 @@
+[package]
+name = "gau-host"
+description = "goz × Argus UI — 宿主：UiSnapshot / gozd 管道 / stub 搜索"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+authors.workspace = true
+
+[dependencies]
+serde.workspace = true
+serde_json.workspace = true
+# goz-core 在 P1 接线管道帧协议时启用；M1 宿主仅 stub + 探活。
+# goz-core.workspace = true
