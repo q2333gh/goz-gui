@@ -10,6 +10,8 @@
   "layout": {
     "unit": 16,
     "toolbarHeight": 48,
+    "resultRowHeight": 18,
+    "resultHeaderHeight": 22,
     "navigationIndicatorWidth": 16,
     "navigationIndicatorHeight": 3,
     "searchWidth": 480,

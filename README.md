@@ -14,7 +14,7 @@
 
 ![goz-gui Argus light · 云端截图](docs/screenshots/latest.png)
 
-> 云端环境 Chrome 实拍（`docs/screenshots/mock.html`）：Argus light · caption · 搜索框 · 侧栏图标 · 虚拟结果表 + 滚动条 · Preview · tip（无投影）。Windows 真 GPUI 窗截图可在本机 `cargo run -p gau-shell -- --stub` 后替换同路径文件。
+> 云端 Chrome 实拍（`docs/screenshots/mock.html`）：Argus light · **Everything 式紧密行（18px）** · 搜索框 · 侧栏 · 虚拟表 + 滚动条 · Preview · tip。Windows 真窗 / gozd 探针见 Actions workflow `windows-screenshot`（`workflow_dispatch`）。
 
 ## 已锁定
 

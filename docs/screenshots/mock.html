@@ -143,18 +143,17 @@
     font-size: 12px; white-space: pre-wrap; color: var(--ink);
   }
   .header, .row {
-    height: 28px;
+    height: 18px;
     display: grid;
-    grid-template-columns: 36px 180px minmax(0, 1fr) 72px;
-    gap: 8px;
+    grid-template-columns: 28px 180px minmax(0, 1fr) 64px;
+    gap: 6px;
     align-items: center;
-    padding: 0 12px;
-    border-bottom: 1px solid var(--stroke);
+    padding: 0 8px;
   }
   .header {
-    height: 32px;
+    height: 22px;
     background: var(--layer-strong);
-    border-bottom-color: var(--stroke-strong);
+    border-bottom: 1px solid var(--stroke-strong);
     color: var(--ink-2);
     font-size: 12px;
   }
@@ -166,8 +165,8 @@
     min-width: 0;
   }
   .muted { color: var(--ink-2); }
-  .mono { font-family: "Cascadia Mono", Consolas, monospace; font-size: 12px; }
-  .tag { font-size: 10px; color: var(--ink-3); letter-spacing: .04em; }
+  .mono { font-family: "Cascadia Mono", Consolas, monospace; font-size: 11px; }
+  .tag { font-size: 9px; color: var(--ink-3); letter-spacing: .04em; }
   .status {
     height: 28px;
     display: flex;
@@ -243,6 +242,17 @@
               <div class="row"><div class="tag">FILE</div><div class="cell">gozd.exe</div><div class="cell muted">C:\Program Files\goz\gozd.exe</div><div class="mono muted">3.0 MB</div></div>
               <div class="row"><div class="tag">DIR</div><div class="cell">Argus</div><div class="cell muted">C:\code\Argus</div><div class="mono muted"></div></div>
               <div class="row"><div class="tag">FILE</div><div class="cell">motion.json</div><div class="cell muted">C:\code\goz-gui\resources\motion.json</div><div class="mono muted">1.2 KB</div></div>
+              <div class="row"><div class="tag">FILE</div><div class="cell">state.rs</div><div class="cell muted">C:\code\goz-gui\crates\gau-ui\src\state.rs</div><div class="mono muted">11 KB</div></div>
+              <div class="row"><div class="tag">FILE</div><div class="cell">view.rs</div><div class="cell muted">C:\code\goz-gui\crates\gau-ui\src\view.rs</div><div class="mono muted">45 KB</div></div>
+              <div class="row"><div class="tag">FILE</div><div class="cell">i18n.rs</div><div class="cell muted">C:\code\goz-gui\crates\gau-ui\src\i18n.rs</div><div class="mono muted">5.2 KB</div></div>
+              <div class="row"><div class="tag">FILE</div><div class="cell">scrollbar.rs</div><div class="cell muted">C:\code\goz-gui\crates\gau-ui\src\scrollbar.rs</div><div class="mono muted">2.1 KB</div></div>
+              <div class="row"><div class="tag">FILE</div><div class="cell">hotkey.rs</div><div class="cell muted">C:\code\goz-gui\crates\gau-host\src\hotkey.rs</div><div class="mono muted">1.8 KB</div></div>
+              <div class="row"><div class="tag">DIR</div><div class="cell">resources</div><div class="cell muted">C:\code\goz-gui\resources</div><div class="mono muted"></div></div>
+              <div class="row"><div class="tag">FILE</div><div class="cell">app.json</div><div class="cell muted">C:\code\goz-gui\resources\app.json</div><div class="mono muted">0.4 KB</div></div>
+              <div class="row"><div class="tag">FILE</div><div class="cell">zh-CN.json</div><div class="cell muted">C:\code\goz-gui\locales\zh-CN.json</div><div class="mono muted">1.1 KB</div></div>
+              <div class="row"><div class="tag">FILE</div><div class="cell">en.json</div><div class="cell muted">C:\code\goz-gui\locales\en.json</div><div class="mono muted">1.0 KB</div></div>
+              <div class="row"><div class="tag">FILE</div><div class="cell">lib.rs</div><div class="cell muted">C:\code\goz-gui\crates\gau-host\src\lib.rs</div><div class="mono muted">20 KB</div></div>
+              <div class="row"><div class="tag">DIR</div><div class="cell">legacy</div><div class="cell muted">C:\code\goz-gui\legacy</div><div class="mono muted"></div></div>
             </div>
             <div class="scrollbar"><div class="thumb"></div></div>
           </div>
@@ -258,8 +268,8 @@
       </section>
     </div>
     <div class="status">
-      <span>10 objects</span>
-      <span>stub · 10 matches · 0 ms · stub</span>
+      <span>20 objects</span>
+      <span>stub · 20 matches · 0 ms · stub</span>
     </div>
     <div class="tip">theme.json — C:\code\goz-gui\resources\theme.json</div>
   </div>

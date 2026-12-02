@@ -1,0 +1,107 @@
+# Manual / branch Windows runner: host tests + Chrome mock screenshot.
+# Optional gozd smoke (best-effort; NTFS privileges often unavailable on GHA).
+name: windows-screenshot
+
+on:
+  workflow_dispatch:
+    inputs:
+      try_gozd:
+        description: "Best-effort build/start gozd and probe pipe"
+        type: boolean
+        default: true
+  push:
+    branches: ["cursor/**"]
+    paths:
+      - "docs/screenshots/mock.html"
+      - "crates/**"
+      - "resources/**"
+      - ".github/workflows/windows-screenshot.yml"
+
+concurrency:
+  group: win-shot-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  windows-backend-and-shot:
+    name: windows test + screenshot
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-pc-windows-msvc
+
+      - uses: Swatinem/rust-cache@v2
+
+      - name: Test host + ui + headless stub
+        run: |
+          cargo test -p gau-host --all-targets
+          cargo test -p gau-ui --all-targets
+          cargo run -p gau-shell -- --headless --stub
+
+      - name: Build release shell
+        run: cargo build -p gau-shell --release
+
+      - name: Screenshot Argus mock (Chrome headless)
+        shell: pwsh
+        run: |
+          $outDir = "docs/screenshots"
+          New-Item -ItemType Directory -Force $outDir | Out-Null
+          $html = (Resolve-Path "$outDir/mock.html").Path
+          $uri = ([Uri]$html).AbsoluteUri
+          $png = Join-Path (Resolve-Path $outDir) "ci-windows-mock.png"
+          $chromeCandidates = @(
+            "${env:ProgramFiles}\Google\Chrome\Application\chrome.exe",
+            "${env:ProgramFiles(x86)}\Google\Chrome\Application\chrome.exe",
+            "${env:LocalAppData}\Google\Chrome\Application\chrome.exe"
+          )
+          $chrome = $chromeCandidates | Where-Object { Test-Path $_ } | Select-Object -First 1
+          if (-not $chrome) {
+            Write-Host "Chrome not found; installing via winget…"
+            winget install --id Google.Chrome -e --accept-source-agreements --accept-package-agreements
+            $chrome = $chromeCandidates | Where-Object { Test-Path $_ } | Select-Object -First 1
+          }
+          if (-not $chrome) { throw "Chrome still missing" }
+          & $chrome --headless=new --disable-gpu --hide-scrollbars --window-size=1280,900 `
+            --screenshot="$png" $uri
+          if (-not (Test-Path $png)) { throw "screenshot missing: $png" }
+          Copy-Item $png "$outDir/latest.png" -Force
+          Get-Item $png | Format-List Name, Length, FullName
+
+      - name: Best-effort gozd probe
+        if: ${{ github.event_name != 'workflow_dispatch' || inputs.try_gozd }}
+        continue-on-error: true
+        shell: pwsh
+        run: |
+          $gozDir = Join-Path $env:RUNNER_TEMP "goz"
+          git clone --depth 1 https://github.com/q2333gh/goz.git $gozDir
+          Push-Location $gozDir
+          cargo build -p goz-daemon --release
+          $gozd = Join-Path $gozDir "target\release\gozd.exe"
+          if (-not (Test-Path $gozd)) { throw "gozd.exe missing" }
+          # Named-pipe daemon often needs elevation / NTFS hooks; do not fail the job.
+          $proc = Start-Process -FilePath $gozd -PassThru -WindowStyle Hidden
+          Start-Sleep -Seconds 3
+          Push-Location $env:GITHUB_WORKSPACE
+          cargo run -p gau-shell --release -- --headless --data-source auto
+          $code = $LASTEXITCODE
+          Pop-Location
+          if ($proc -and -not $proc.HasExited) { Stop-Process -Id $proc.Id -Force }
+          Pop-Location
+          "gozd_probe_exit=$code" | Out-File -FilePath gozd-probe.txt -Encoding utf8
+          Get-Content gozd-probe.txt
+
+      - name: Upload screenshots + probe log
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-argus-screenshots
+          path: |
+            docs/screenshots/ci-windows-mock.png
+            docs/screenshots/latest.png
+            gozd-probe.txt
+          if-no-files-found: warn
+          retention-days: 14
