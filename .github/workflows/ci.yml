@@ -1,6 +1,12 @@
 name: ci
 
 on:
+  workflow_dispatch:
+    inputs:
+      release_exe:
+        description: "Also cargo build --release and upload goz-gui.exe"
+        type: boolean
+        default: true
   push:
     branches: [main, "cursor/**"]
     paths-ignore:
@@ -57,16 +63,20 @@ jobs:
       - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: cargo test --workspace --all-targets
       - run: cargo run -p gau-shell -- --headless --stub
-      # release + artifact only on main (cursor branches don't need dist.exe every push)
+      # release + artifact: main push, or manual dispatch with release_exe
       - name: Release build + stage dist
-        if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+        if: >-
+          (github.ref == 'refs/heads/main' && github.event_name == 'push') ||
+          (github.event_name == 'workflow_dispatch' && inputs.release_exe)
         shell: pwsh
         run: |
           cargo build -p gau-shell --release
           New-Item -ItemType Directory -Force dist | Out-Null
           Copy-Item target\release\goz-gui.exe dist\goz-gui.exe
       - uses: actions/upload-artifact@v4
-        if: github.ref == 'refs/heads/main' && github.event_name == 'push'
+        if: >-
+          (github.ref == 'refs/heads/main' && github.event_name == 'push') ||
+          (github.event_name == 'workflow_dispatch' && inputs.release_exe)
         with:
           name: goz-gui-windows-x86_64
           path: dist/goz-gui.exe
