@@ -304,11 +304,11 @@ impl Desktop {
             .border_b_1()
             .border_color(gpui_rgba(p.stroke))
             .text_size(px(11.));
-        for &name in MENU_BAR {
+        for (i, &name) in MENU_BAR.iter().enumerate() {
             let open = self.state.search_chrome.menu_open == Some(name);
             bar = bar.child(
                 div()
-                    .id(("menu", name))
+                    .id(("menu", i))
                     .h(px(20.))
                     .px(px(8.))
                     .rounded(px(radius::CONTROL))
@@ -1326,10 +1326,10 @@ impl Desktop {
             .bg(gpui_rgba(p.layer_strong))
             .py(px(4.))
             .text_size(px(12.));
-        for &action in ResultAction::all() {
+        for (i, &action) in ResultAction::all().iter().enumerate() {
             menu = menu.child(
                 div()
-                    .id(("ctx", action.label()))
+                    .id(("ctx", i))
                     .h(px(26.))
                     .px(px(12.))
                     .flex()
