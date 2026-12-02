@@ -300,10 +300,7 @@ impl Desktop {
                         .on_mouse_down(
                             MouseButton::Left,
                             cx.listener(move |this, _, _, cx| {
-                                this.state.selected = Some(idx);
-                                this.state
-                                    .regions
-                                    .invalidate(RegionKind::TableBody, "select");
+                                this.state.select_result(Some(idx));
                                 cx.notify();
                             }),
                         ),

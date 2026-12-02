@@ -23,7 +23,7 @@ gau-ui = { path = "crates/gau-ui" }
 # 公开 crates.io GPUI（对齐 clash-verge-argus-ui）。Argus vendored gpui-pre 后续再评估。
 gpui = "0.2.2"
 
-# P1：goz-core = { git = "https://github.com/q2333gh/goz", branch = "main" }
+goz-core = { git = "https://github.com/q2333gh/goz", branch = "main" }
 
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

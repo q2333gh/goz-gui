@@ -11,5 +11,4 @@ authors.workspace = true
 [dependencies]
 serde.workspace = true
 serde_json.workspace = true
-# goz-core 在 P1 接线管道帧协议时启用；M1 宿主仅 stub + 探活。
-# goz-core.workspace = true
+goz-core.workspace = true

@@ -1,0 +1,12 @@
+{
+  "chartSamples": 60,
+  "chartLagIntervals": 2,
+  "chartLagSlackMs": 250,
+  "balancedTargetHz": 60,
+  "fallbackRefreshHz": 60,
+  "sampleIntervalMs": 500,
+  "t-med": 167,
+  "t-slow": 250,
+  "pageTransitionMs": 250,
+  "widthGlideMs": 240
+}

@@ -2,6 +2,8 @@
 //!
 //! 分层：`Host` 持有状态；UI 线程只消费 [`UiSnapshot`]，按 [`TickOutcome`] 失效区域。
 
+pub mod hotkey;
+
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -218,6 +220,26 @@ struct SettingsFile {
     data_source: Option<String>,
     theme: Option<String>,
     locale: Option<String>,
+    hotkey_enabled: Option<bool>,
+}
+
+/// 配置目录：`%LOCALAPPDATA%\goz-gui-argus`（Linux：`~/.config/goz-gui-argus`）。
+/// 同目录放置 `settings.json`、`Bookmarks.csv`、`Filters.csv`。
+pub fn config_dir() -> PathBuf {
+    if let Ok(p) = std::env::var("GAU_SETTINGS") {
+        let path = PathBuf::from(p);
+        if let Some(parent) = path.parent() {
+            return parent.to_path_buf();
+        }
+        return path;
+    }
+    #[cfg(windows)]
+    {
+        if let Ok(base) = std::env::var("LOCALAPPDATA") {
+            return PathBuf::from(base).join("goz-gui-argus");
+        }
+    }
+    dirs_fallback()
 }
 
 /// `%LOCALAPPDATA%\goz-gui-argus\settings.json`（Linux：`~/.config/goz-gui-argus`）。
@@ -225,15 +247,7 @@ pub fn settings_path() -> PathBuf {
     if let Ok(p) = std::env::var("GAU_SETTINGS") {
         return PathBuf::from(p);
     }
-    #[cfg(windows)]
-    {
-        if let Ok(base) = std::env::var("LOCALAPPDATA") {
-            return PathBuf::from(base)
-                .join("goz-gui-argus")
-                .join("settings.json");
-        }
-    }
-    dirs_fallback().join("settings.json")
+    config_dir().join("settings.json")
 }
 
 fn dirs_fallback() -> PathBuf {
@@ -249,15 +263,31 @@ fn load_settings() -> Option<SettingsFile> {
     serde_json::from_str(&text).ok()
 }
 
-pub fn save_settings_theme(theme: &str) -> std::io::Result<()> {
+fn write_settings(file: &SettingsFile) -> std::io::Result<()> {
     let path = settings_path();
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent)?;
     }
+    let text = serde_json::to_string_pretty(file).unwrap_or_else(|_| "{}".into());
+    std::fs::write(path, text)
+}
+
+pub fn save_settings_theme(theme: &str) -> std::io::Result<()> {
     let mut file = load_settings().unwrap_or_default();
     file.theme = Some(theme.to_string());
-    let text = serde_json::to_string_pretty(&file).unwrap_or_else(|_| "{}".into());
-    std::fs::write(path, text)
+    write_settings(&file)
+}
+
+pub fn save_settings_locale(locale: &str) -> std::io::Result<()> {
+    let mut file = load_settings().unwrap_or_default();
+    file.locale = Some(locale.to_string());
+    write_settings(&file)
+}
+
+pub fn save_settings_data_source(source: &str) -> std::io::Result<()> {
+    let mut file = load_settings().unwrap_or_default();
+    file.data_source = Some(source.to_string());
+    write_settings(&file)
 }
 
 struct HostInner {
@@ -338,6 +368,24 @@ impl Host {
         let _ = save_settings_theme(theme);
     }
 
+    pub fn set_locale(&self, locale: &str) {
+        let mut g = self.inner.lock().expect("host");
+        g.cfg.locale = locale.to_string();
+        let _ = save_settings_locale(locale);
+    }
+
+    pub fn set_data_source(&self, source: DataSourceKind) {
+        let mut g = self.inner.lock().expect("host");
+        g.cfg.data_source = source;
+        g.cfg.layer_source = "settings".into();
+        let active = resolve_active(source);
+        g.snap.configured_source = source;
+        g.snap.active_source = active.0;
+        g.snap.source_detail = active.1;
+        g.snap.gozd_ready = active.0 == DataSourceKind::Gozd;
+        let _ = save_settings_data_source(source.as_str());
+    }
+
     /// 推进：防抖搜索 + 状态探活。
     pub fn tick(&self) -> TickOutcome {
         let mut out = TickOutcome::default();
@@ -410,26 +458,11 @@ fn resolve_active(configured: DataSourceKind) -> (DataSourceKind, String) {
 }
 
 fn try_probe_gozd() -> Option<(DataSourceKind, String)> {
-    #[cfg(windows)]
-    {
-        return pipe::probe().map(|d| (DataSourceKind::Gozd, d));
-    }
-    #[cfg(not(windows))]
-    {
-        None
-    }
+    pipe::probe().map(|d| (DataSourceKind::Gozd, d))
 }
 
 fn search_gozd(query: &str) -> Result<Vec<ResultRow>, String> {
-    #[cfg(windows)]
-    {
-        return pipe::search(query);
-    }
-    #[cfg(not(windows))]
-    {
-        let _ = query;
-        Err("gozd named pipe is Windows-only".into())
-    }
+    pipe::search(query)
 }
 
 fn stub_search(query: &str) -> (Vec<ResultRow>, u64) {
@@ -594,27 +627,7 @@ pub fn open_path_hint(path: &Path) -> String {
     path.display().to_string()
 }
 
-#[cfg(windows)]
-mod pipe {
-    use super::ResultRow;
-    use std::fs::OpenOptions;
-
-    const PIPE: &str = r"\\.\pipe\goz-v1";
-
-    pub fn probe() -> Option<String> {
-        match OpenOptions::new().read(true).write(true).open(PIPE) {
-            Ok(_) => Some(format!("gozd · {PIPE}")),
-            Err(_) => None,
-        }
-    }
-
-    /// M1：管道连通性已探活；完整帧协议见 `legacy/` 与 `agentdocs/p1-gozd-pipe.md`。
-    pub fn search(query: &str) -> Result<Vec<ResultRow>, String> {
-        let _ = query;
-        // 强制走 stub，直到 P1 接线 goz-core framing（对齐上游 client.rs）。
-        Err("gozd pipe client pending · see agentdocs/p1-gozd-pipe.md (M1 uses stub rows)".into())
-    }
-}
+pub mod pipe;
 
 #[cfg(test)]
 mod tests {
