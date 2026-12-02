@@ -3,8 +3,8 @@
 use gau_host::{format_size, DataSourceKind, SortColumn, UI_TICK};
 use gpui::{
     div, prelude::*, px, rgb, svg, App, Application, Bounds, Context, FocusHandle, FontWeight,
-    InteractiveElement, IntoElement, KeyDownEvent, MouseButton, ParentElement, SharedString,
-    Styled, Timer, Window, WindowBounds, WindowHandle, WindowOptions,
+    InteractiveElement, IntoElement, KeyDownEvent, MouseButton, ParentElement, ScrollWheelEvent,
+    SharedString, Styled, Timer, Window, WindowBounds, WindowHandle, WindowOptions,
 };
 
 use crate::assets::Assets;
@@ -579,7 +579,7 @@ impl Desktop {
         }
 
         body.child(row_area)
-            .on_scroll_wheel(cx.listener(|this, ev, _, cx| {
+            .on_scroll_wheel(cx.listener(|this, ev: &ScrollWheelEvent, _, cx| {
                 if !this.state.results_table.scroll_isolate.isolate_vertical {
                     return;
                 }
