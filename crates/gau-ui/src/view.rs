@@ -1517,16 +1517,17 @@ impl Desktop {
             p,
             cx,
             |this, idx| {
-                if let Some(e) = this.state.folders.entries.get(idx) {
-                    let q = if e.path.contains(':') {
-                        e.path.clone()
-                    } else {
-                        format!("path:{}", e.path)
-                    };
-                    this.state.submit_query(&q);
-                    this.state.navigate(Page::Search);
-                    this.state.status = format!("folder scope · {}", e.path);
-                }
+                let Some(path) = this.state.folders.entries.get(idx).map(|e| e.path.clone()) else {
+                    return;
+                };
+                let q = if path.contains(':') {
+                    path.clone()
+                } else {
+                    format!("path:{path}")
+                };
+                this.state.submit_query(&q);
+                this.state.navigate(Page::Search);
+                this.state.status = format!("folder scope · {path}");
             },
         )
     }
