@@ -14,7 +14,7 @@
 
 ![goz-gui Argus light · 云端截图](docs/screenshots/latest.png)
 
-> 云端 Chrome 实拍（`docs/screenshots/mock.html`）：Argus light · **Everything 式紧密行（12px）** · **Find in results** · 搜索历史 ▾ · Match Case/Path · Name/Ext/**Type**/Path/Size/Date Modified · 右键 · Preview。Windows mock + gozd 探针见 Actions `windows-screenshot`。
+> 云端 Chrome 实拍（`docs/screenshots/mock.html`）：Argus light · **Everything 式紧密行（12px）** · **筛选 chips** · Find in results · 搜索历史 ▾ · Match Case/Path · Name/Ext/**Type**/Path/Size/Date Modified · Preview。Windows mock + gozd 探针见 Actions `windows-screenshot`。
 
 ## 已锁定
 

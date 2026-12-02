@@ -11,7 +11,9 @@ use gpui::{
 
 use crate::assets::Assets;
 use crate::caption::{CaptionButton, TITLEBAR_HEIGHT};
-use crate::chrome::{type_label, LeftDock, ResultAction, ResultsView, MENU_BAR};
+use crate::chrome::{
+    type_label, BuiltinFilter, LeftDock, ResultAction, ResultsView, BUILTIN_FILTERS, MENU_BAR,
+};
 use crate::dialogs::{DialogOutcome, DialogRequest};
 use crate::i18n::LocalePref;
 use crate::nav::Page;
@@ -229,6 +231,12 @@ impl Render for Desktop {
             .child(self.render_caption(p, cx))
             .child(self.render_menu_bar(p, cx))
             .child(self.render_toolbar(p, cx))
+            .children(
+                self.state
+                    .search_chrome
+                    .show_filter_bar
+                    .then(|| self.render_filter_strip(p, cx)),
+            )
             .children(
                 self.state
                     .search_chrome
@@ -547,7 +555,6 @@ impl Desktop {
         let q = self.state.search.text.clone();
         let placeholder = self.state.tr("toolbar.search_placeholder");
         let focused = self.state.search.focused;
-        let filter_name = self.state.search_chrome.active_filter().name;
         div()
             .id("toolbar")
             .h(px(dimension_f32("toolbarHeight")))
@@ -624,13 +631,6 @@ impl Desktop {
                 cx,
                 |this, _| this.state.toggle_match_path(),
             ))
-            .children(self.state.search_chrome.show_filter_bar.then(|| {
-                self.tool_btn("filter-bar", filter_name, true, p, cx, |this, _| {
-                    this.state.search_chrome.cycle_filter(true);
-                    let idx = this.state.search_chrome.filter_idx;
-                    this.state.set_filter_idx(idx);
-                })
-            }))
             .child(self.tool_btn(
                 "theme-btn",
                 self.state.tr("toolbar.theme"),
@@ -645,6 +645,49 @@ impl Desktop {
                 let zh = this.state.zh;
                 this.state.dialogs.show(DialogRequest::about(zh));
             }))
+    }
+
+    fn render_filter_strip(&self, p: Palette, cx: &mut Context<Self>) -> impl IntoElement {
+        let active = self.state.search_chrome.filter_idx;
+        let mut strip = div()
+            .id("filter-strip")
+            .h(px(26.))
+            .w_full()
+            .px(px(8.))
+            .gap(px(4.))
+            .flex()
+            .items_center()
+            .bg(gpui_rgba(p.layer))
+            .border_b_1()
+            .border_color(gpui_rgba(p.stroke))
+            .text_size(px(11.));
+        for (i, f) in BUILTIN_FILTERS.iter().enumerate() {
+            let BuiltinFilter { name, .. } = *f;
+            let on = i == active;
+            strip = strip.child(
+                div()
+                    .id(("filt", i))
+                    .h(px(20.))
+                    .px(px(8.))
+                    .rounded(px(radius::CONTROL))
+                    .flex()
+                    .items_center()
+                    .bg(gpui_rgba(if on { p.selected } else { p.control }))
+                    .border_1()
+                    .border_color(gpui_rgba(if on { p.accent } else { p.stroke }))
+                    .text_color(gpui_rgba(if on { p.accent } else { p.ink_2 }))
+                    .hover(|s| s.bg(gpui_rgba(p.hover)))
+                    .child(name)
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |this, _, _, cx| {
+                            this.state.set_filter_idx(i);
+                            cx.notify();
+                        }),
+                    ),
+            );
+        }
+        strip
     }
 
     fn render_nav(&self, p: Palette, cx: &mut Context<Self>) -> impl IntoElement {
@@ -1807,6 +1850,11 @@ impl Desktop {
         let top = TITLEBAR_HEIGHT
             + 22.0
             + dimension_f32("toolbarHeight")
+            + if self.state.search_chrome.show_filter_bar {
+                26.0
+            } else {
+                0.0
+            }
             + if self.state.search_chrome.find_bar.visible {
                 28.0
             } else {

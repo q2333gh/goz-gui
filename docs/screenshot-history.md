@@ -8,3 +8,4 @@
 - 2026-12-02: 13px dense rows + menu/search options/Date Modified/context/status chrome
 - 2026-12-02: Find bar + Type 列 + Edit 菜单下拉；12px 行密度保持
 - 2026-12-02: 搜索历史 flyout + Thumbnails 网格；Find/Type 保留
+- 2026-12-02: Everything 式横向筛选 chips（Audio/Document/…）

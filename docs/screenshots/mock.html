@@ -66,6 +66,15 @@
   }
   .menubar .drop div { height: 24px; padding: 0 12px; display: flex; align-items: center; }
   .menubar .drop div:hover { background: var(--selected); }
+  .filters {
+    height: 26px; display: flex; align-items: center; gap: 4px; padding: 0 8px;
+    background: var(--layer); border-bottom: 1px solid var(--stroke); font-size: 11px;
+  }
+  .filters .chip {
+    height: 20px; padding: 0 8px; border-radius: 4px; border: 1px solid var(--stroke);
+    background: var(--control); color: var(--ink-2); display: grid; place-items: center;
+  }
+  .filters .chip.on { background: var(--selected); border-color: var(--accent); color: var(--accent); }
   .findbar {
     height: 28px; display: flex; align-items: center; gap: 6px; padding: 0 8px;
     background: var(--layer); border-bottom: 1px solid var(--stroke); font-size: 11px;
@@ -145,7 +154,7 @@
   .ctx div { height: 24px; padding: 0 12px; display: flex; align-items: center; }
   .ctx div:hover { background: var(--selected); }
   .hist-fly {
-    position: absolute; left: 240px; top: 86px; min-width: 200px; padding: 6px;
+    position: absolute; left: 240px; top: 112px; min-width: 200px; padding: 6px;
     background: var(--layer-strong); border: 1px solid var(--stroke-strong); border-radius: 8px;
     font-size: 12px; z-index: 30;
   }
@@ -172,9 +181,18 @@
       <div class="search"><span>theme</span><span style="flex:1"></span><span class="x">×</span><span class="v">▾</span></div>
       <div class="navbtn on">Aa</div>
       <div class="navbtn">Path</div>
-      <div class="navbtn on">Everything</div>
       <div class="navbtn">Theme</div>
       <div class="navbtn">?</div>
+    </div>
+    <div class="filters">
+      <div class="chip on">Everything</div>
+      <div class="chip">Audio</div>
+      <div class="chip">Compressed</div>
+      <div class="chip">Document</div>
+      <div class="chip">Executable</div>
+      <div class="chip">Folder</div>
+      <div class="chip">Image</div>
+      <div class="chip">Video</div>
     </div>
     <div class="findbar">
       <span class="label">Find in results</span>
@@ -253,7 +271,8 @@
   "resultRowHeight": 12,
   "matchCase": true,
   "columns": ["Name","Extension","Type","Path","Size","Date Modified"],
-  "findBar": true
+  "findBar": true,
+  "filterStrip": true
 }</pre>
         </aside>
       </section>
