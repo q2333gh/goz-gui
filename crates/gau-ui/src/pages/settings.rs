@@ -145,9 +145,11 @@ mod tests {
         let dir = std::env::temp_dir().join("gau-ui-settings-test");
         let _ = std::fs::create_dir_all(&dir);
         let path = dir.join("settings-model.json");
-        let mut s = SettingsModel::default();
-        s.locale = LocalePref::ZhCn;
-        s.theme = ThemeMode::Dark;
+        let s = SettingsModel {
+            locale: LocalePref::ZhCn,
+            theme: ThemeMode::Dark,
+            ..Default::default()
+        };
         s.save_json(&path).unwrap();
         let back = SettingsModel::load_json(&path);
         assert_eq!(back.locale, LocalePref::ZhCn);

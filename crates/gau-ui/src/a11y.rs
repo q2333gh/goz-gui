@@ -24,7 +24,7 @@ impl A11yAnnouncer {
 
     pub fn announce_page(&mut self, page: Page, zh: bool) {
         let label = if zh { page.label_zh() } else { page.label() };
-        self.announce(format!("{label}"));
+        self.announce(label.to_string());
     }
 
     pub fn announce_selection(&mut self, name: &str, path: &str, index: usize, total: usize) {

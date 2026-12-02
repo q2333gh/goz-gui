@@ -672,6 +672,7 @@ impl Desktop {
             )
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn render_list_page(
         &self,
         id: &'static str,
