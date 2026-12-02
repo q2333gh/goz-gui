@@ -413,8 +413,7 @@ impl Desktop {
                     .border_1()
                     .border_color(gpui_rgba(p.stroke_strong))
                     .bg(gpui_rgba(p.layer_strong))
-                    .py(px(4.))
-                    .z_index(40);
+                    .py(px(4.));
                 for (j, &cmd) in Self::menu_items(name).iter().enumerate() {
                     let menu_name = name;
                     drop = drop.child(
@@ -1828,8 +1827,7 @@ impl Desktop {
                 .border_color(gpui_rgba(p.stroke_strong))
                 .flex()
                 .flex_col()
-                .gap(px(2.))
-                .z_index(40);
+                .gap(px(2.));
             if self.state.search_chrome.history.is_empty() {
                 panel = panel.child(
                     div()
