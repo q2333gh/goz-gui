@@ -10,11 +10,11 @@
 | 引擎 | https://github.com/q2333gh/goz |
 | UI 参考 | [Argus](https://github.com/q2333gh/Argus) · [clash-verge-argus-ui](https://github.com/q2333gh/clash-verge-argus-ui) |
 
-## 截图（M1）
+## 截图
 
-![goz-gui Argus light · M1 stub](docs/screenshots/latest.png)
+![goz-gui Argus light](docs/screenshots/latest.png)
 
-> M1：Argus light 令牌 · 搜索 Toolbar · 侧栏 · 虚拟结果表 · stub 数据源。真 gozd 管道见 P1。
+> Argus light 令牌 · caption · 真输入搜索框 · 侧栏 · 虚拟结果表 + 滚动条 · Preview · tip（无投影）。数据源：stub / gozd 管道（`\\.\pipe\goz-v1`）。
 
 ## 已锁定
 
@@ -22,8 +22,9 @@
 |----|------|
 | **平台** | Windows only（GPUI 窗）；`--headless` 可在任意 OS 冒烟 |
 | **主题** | Argus `theme.json`；**默认 light** |
-| **分层** | `gau-host` → `gau-ui`（theme / regions / tables）→ `gau-shell` |
+| **分层** | `gau-host` → `gau-ui`（theme / regions / tables / pages）→ `gau-shell` |
 | **旧 UI** | `legacy/` 只读参考 |
+| **管道** | goz-core `encode_request` / `FrameDecoder`（P1 已接线） |
 
 ## 快速开始
 
@@ -36,7 +37,7 @@ Windows 开窗：
 
 ```powershell
 cargo run -p gau-shell -- --stub
-# 或接 gozd（P1 完整接线前仍可能 fallback-stub）
+# 接 gozd（需本机 gozd 监听 \\.\pipe\goz-v1）
 cargo run -p gau-shell -- --data-source auto
 ```
 
@@ -44,20 +45,20 @@ cargo run -p gau-shell -- --data-source auto
 
 ```
 crates/gau-shell   # bin: goz-gui
-crates/gau-host    # UiSnapshot / stub|gozd / tick
-crates/gau-ui      # Desktop / theme / regions / tables / nav
-resources/         # Argus theme.json + icons
+crates/gau-host    # UiSnapshot / stub|gozd pipe / tick / hotkey
+crates/gau-ui      # Desktop / theme / regions / tables / pages / a11y
+resources/         # Argus theme.json + motion.json + icons
+locales/           # zh-CN / en
 legacy/            # 上游 Win32 GUI 归档
-docs/              # 计划 + screenshots
-agentdocs/         # 里程碑说明
+docs/              # 计划 + 合规清单 + screenshots
 ```
 
 ## 文档
 
 - [可执行计划](docs/goz-argus-ui-plan.md)
+- [Argus 合规清单](docs/argus-compliance-checklist.md)
 - [Agent 入口](AGENTS.md)
-- [M1 壳](agentdocs/m1-gpui-shell.md)
 
 ## 状态
 
-**M1 GPUI 壳** 已合入分支：`cursor/argus-rewrite-e967`。P1 起接线 gozd 帧协议并继续 Everything 功能 parity。
+Argus 公开 `gpui` 范围内应完成项已合入分支 `cursor/argus-rewrite-e967`。可选：vendored `gpui-pre`、Windows NotifyIcon / RegisterHotKey 实挂、真机窗截图。

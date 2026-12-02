@@ -1,13 +1,18 @@
 //! GPUI UI：theme / regions / tables / state；Windows 上再挂 Desktop 窗口。
 //! 真源参考 Argus `src-gpui/`（不整仓 vendoring）与 clash-verge-argus-ui 分层。
 
+pub mod a11y;
 pub mod caption;
+pub mod dialogs;
+pub mod flyout;
 pub mod i18n;
 pub mod input_buf;
 pub mod motion;
 pub mod nav;
 pub mod pages;
+pub mod presence;
 pub mod regions;
+pub mod scrollbar;
 pub mod state;
 pub mod tables;
 pub mod theme;

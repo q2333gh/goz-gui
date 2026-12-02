@@ -1,20 +1,27 @@
 //! Windows GPUI Desktop 渲染（Argus 控件面 + 分层区域）。
 
-use gau_host::{format_size, SortColumn, UI_TICK};
+use std::sync::Arc;
+
+use gau_host::{format_size, DataSourceKind, SortColumn, UI_TICK};
 use gpui::{
-    div, prelude::*, px, rgb, svg, App, Application, Bounds, Context, InteractiveElement,
-    IntoElement, ParentElement, SharedString, Styled, Timer, Window, WindowBounds, WindowHandle,
-    WindowOptions,
+    div, prelude::*, px, rgb, svg, App, Application, Bounds, Context, FocusHandle,
+    InteractiveElement, IntoElement, KeyDownEvent, ParentElement, SharedString, Styled, Timer,
+    Window, WindowBounds, WindowHandle, WindowOptions,
 };
 
 use crate::assets::Assets;
+use crate::caption::{CaptionButton, TITLEBAR_HEIGHT};
+use crate::dialogs::{DialogOutcome, DialogRequest};
+use crate::i18n::LocalePref;
 use crate::nav::Page;
 use crate::regions::RegionKind;
+use crate::scrollbar::ScrollbarMetrics;
 use crate::state::AppState;
 use crate::theme::{
-    control, dimension_f32, font_mono, font_sans, font_size, nav_rail_width_f32, radius, Palette,
-    Rgba, ThemeMode,
+    control, dimension_f32, font_mono, font_sans, font_size, line_height_factor, nav_rail_width_f32,
+    radius, Palette, Rgba, ThemeMode,
 };
+use crate::window_chrome::BackdropKind;
 
 fn gpui_rgba(c: Rgba) -> gpui::Rgba {
     gpui::Rgba {
@@ -23,6 +30,10 @@ fn gpui_rgba(c: Rgba) -> gpui::Rgba {
         b: c.b,
         a: c.a,
     }
+}
+
+fn tnum() -> gpui::FontFeatures {
+    gpui::FontFeatures(Arc::new(vec![("tnum".into(), 1)]))
 }
 
 fn control_edge(p: &Palette) -> gpui::Div {
@@ -38,28 +49,106 @@ fn control_edge(p: &Palette) -> gpui::Div {
 /// UI 根：包装 [`AppState`]。
 pub struct Desktop {
     pub state: AppState,
+    focus: FocusHandle,
 }
 
 impl Desktop {
-    pub fn new(host: gau_host::Host) -> Self {
+    pub fn new(host: gau_host::Host, cx: &mut Context<Self>) -> Self {
         Self {
             state: AppState::new(host),
+            focus: cx.focus_handle(),
+        }
+    }
+
+    fn handle_key(&mut self, ev: &KeyDownEvent, cx: &mut Context<Self>) {
+        let key = ev.keystroke.key.as_str();
+        let mods = &ev.keystroke.modifiers;
+
+        if key.eq_ignore_ascii_case("escape") {
+            if self.state.dialogs.is_open() {
+                self.state.dialogs.close(DialogOutcome::Cancelled);
+                cx.notify();
+                return;
+            }
+            if self.state.flyout.open {
+                self.state.flyout.dismiss();
+                cx.notify();
+                return;
+            }
+        }
+
+        if mods.control && key.eq_ignore_ascii_case("comma") {
+            self.state.navigate(Page::Settings);
+            cx.notify();
+            return;
+        }
+
+        // 列宽微调：Ctrl+] / Ctrl+[
+        if mods.control && (key == "]" || key == "[") {
+            let delta = if key == "]" { 16.0 } else { -16.0 };
+            let cur = self
+                .state
+                .results_table
+                .displayed_width("name", std::time::Instant::now())
+                .unwrap_or(220.0);
+            self.state.results_table.resize_column("name", cur + delta);
+            cx.notify();
+            return;
+        }
+
+        if !self.state.search.focused {
+            return;
+        }
+
+        if key.eq_ignore_ascii_case("backspace") {
+            self.state.search_backspace();
+            cx.notify();
+            return;
+        }
+
+        if let Some(ch) = ev.keystroke.key_char.as_deref() {
+            for c in ch.chars() {
+                if !c.is_control() {
+                    self.state.type_search_char(c);
+                }
+            }
+            cx.notify();
         }
     }
 }
 
 impl Render for Desktop {
-    fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = Palette::for_mode(self.state.theme);
+        let client_w = window.bounds().size.width.0;
+        let _compact = self.state.chrome.compact_level(client_w);
+        let zoom = self.state.chrome.content_zoom;
+        window.set_rem_size(px(dimension_f32("unit") * zoom));
+
+        for kind in [RegionKind::Navigation, RegionKind::Page] {
+            if self.state.regions.should_replay(kind) {
+                self.state.regions.mark_replayed(kind);
+            }
+        }
+
+        let presence_opacity = self.state.presence.opacity();
+
         div()
             .id("desktop")
+            .track_focus(&self.focus)
             .flex()
             .flex_col()
             .size_full()
             .bg(gpui_rgba(p.window_bg))
             .text_color(gpui_rgba(p.ink))
             .text_size(px(font_size()))
+            .line_height(px(font_size() * line_height_factor()))
             .font_family(font_sans())
+            .font_features(tnum())
+            .on_key_down(cx.listener(|this, ev: &KeyDownEvent, _, cx| {
+                this.handle_key(ev, cx);
+            }))
+            .child(self.render_caption(p, cx))
             .child(self.render_toolbar(p, cx))
             .child(
                 div()
@@ -67,16 +156,99 @@ impl Render for Desktop {
                     .flex()
                     .flex_1()
                     .min_h(px(0.))
+                    .opacity(presence_opacity)
                     .child(self.render_nav(p, cx))
                     .child(self.render_main(p, cx)),
             )
             .child(self.render_status(p))
+            .children(self.render_tip_overlay(p))
+            .children(self.render_dialog_overlay(p, cx))
+            .children(self.render_flyout(p, cx))
     }
 }
 
 impl Desktop {
+    fn render_caption(&self, p: Palette, cx: &mut Context<Self>) -> impl IntoElement {
+        let brand = self.state.caption.brand.clone();
+        let title = self.state.caption.title.clone();
+        div()
+            .id("caption")
+            .h(px(TITLEBAR_HEIGHT))
+            .w_full()
+            .flex()
+            .items_center()
+            .px(px(12.))
+            .gap(px(8.))
+            .bg(gpui_rgba(p.layer_strong))
+            .border_b_1()
+            .border_color(gpui_rgba(p.stroke))
+            .child(
+                div()
+                    .text_size(px(13.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .text_color(gpui_rgba(p.accent))
+                    .child(brand),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .text_size(px(12.))
+                    .text_color(gpui_rgba(p.ink_2))
+                    .child(title),
+            )
+            .child(self.caption_btn(CaptionButton::Minimize, p, cx))
+            .child(self.caption_btn(CaptionButton::Maximize, p, cx))
+            .child(self.caption_btn(CaptionButton::Close, p, cx))
+    }
+
+    fn caption_btn(
+        &self,
+        btn: CaptionButton,
+        p: Palette,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let label = match btn {
+            CaptionButton::Minimize => "—",
+            CaptionButton::Maximize => "□",
+            CaptionButton::Close => "×",
+        };
+        div()
+            .id(btn.label())
+            .w(px(36.))
+            .h(px(24.))
+            .rounded(px(radius::CONTROL))
+            .flex()
+            .items_center()
+            .justify_center()
+            .text_size(px(12.))
+            .text_color(gpui_rgba(p.ink_2))
+            .hover(|s| s.bg(gpui_rgba(p.hover)))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this, _, _, cx| {
+                    match btn {
+                        CaptionButton::Close => {
+                            this.state.tray.apply(crate::tray::TrayAction::Quit);
+                            this.state.status = "exit requested".into();
+                        }
+                        CaptionButton::Minimize => {
+                            this.state.tray.apply(crate::tray::TrayAction::Hide);
+                            this.state.status = "hidden to tray".into();
+                        }
+                        CaptionButton::Maximize => {
+                            this.state.caption.maximized = !this.state.caption.maximized;
+                        }
+                    }
+                    cx.notify();
+                }),
+            )
+            .child(label)
+    }
+
     fn render_toolbar(&self, p: Palette, cx: &mut Context<Self>) -> impl IntoElement {
-        let q = self.state.draft_query.clone();
+        let q = self.state.search.text.clone();
+        let placeholder = self.state.tr("toolbar.search_placeholder");
+        let focused = self.state.search.focused;
         div()
             .id("toolbar")
             .h(px(dimension_f32("toolbarHeight")))
@@ -90,13 +262,6 @@ impl Desktop {
             .border_color(gpui_rgba(p.stroke))
             .child(
                 div()
-                    .text_size(px(15.))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .text_color(gpui_rgba(p.accent))
-                    .child("goz"),
-            )
-            .child(
-                div()
                     .id("search-box")
                     .relative()
                     .flex_1()
@@ -105,20 +270,17 @@ impl Desktop {
                     .rounded(px(radius::CONTROL))
                     .bg(gpui_rgba(p.control))
                     .border_1()
-                    .border_color(gpui_rgba(p.stroke))
+                    .border_color(gpui_rgba(if focused { p.accent } else { p.stroke }))
                     .flex()
                     .items_center()
                     .child(
                         div()
                             .flex_1()
                             .overflow_hidden()
+                            .font_features(tnum())
                             .text_color(gpui_rgba(if q.is_empty() { p.ink_3 } else { p.ink }))
                             .child(if q.is_empty() {
-                                SharedString::from(if self.state.zh {
-                                    "输入关键字，即时搜索…"
-                                } else {
-                                    "Type to search instantly…"
-                                })
+                                SharedString::from(placeholder)
                             } else {
                                 SharedString::from(q)
                             }),
@@ -126,15 +288,12 @@ impl Desktop {
                     .child(control_edge(&p))
                     .on_mouse_down(
                         MouseButton::Left,
-                        cx.listener(|this, _, _, cx| {
-                            let next = if this.state.draft_query.is_empty() {
-                                "theme"
-                            } else if this.state.draft_query == "theme" {
-                                "regions"
-                            } else {
-                                ""
-                            };
-                            this.state.submit_query(next);
+                        cx.listener(|this, _, window, cx| {
+                            this.state.search.focused = true;
+                            window.focus(&this.focus);
+                            this.state
+                                .regions
+                                .invalidate(RegionKind::Toolbar, "focus");
                             cx.notify();
                         }),
                     ),
@@ -152,11 +311,34 @@ impl Desktop {
                     .items_center()
                     .text_size(px(12.))
                     .text_color(gpui_rgba(p.ink_2))
-                    .child(self.state.theme.as_str())
+                    .child(self.state.tr("toolbar.theme"))
                     .on_mouse_down(
                         MouseButton::Left,
                         cx.listener(|this, _, _, cx| {
-                            this.state.cycle_theme();
+                            this.state.flyout.open_menu("theme");
+                            cx.notify();
+                        }),
+                    ),
+            )
+            .child(
+                div()
+                    .id("about-btn")
+                    .h(px(control::HEIGHT_SMALL))
+                    .px(px(control::PAD_X_SMALL))
+                    .rounded(px(radius::CONTROL))
+                    .bg(gpui_rgba(p.control))
+                    .border_1()
+                    .border_color(gpui_rgba(p.stroke))
+                    .flex()
+                    .items_center()
+                    .text_size(px(12.))
+                    .text_color(gpui_rgba(p.ink_2))
+                    .child("?")
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|this, _, _, cx| {
+                            let zh = this.state.zh;
+                            this.state.dialogs.show(DialogRequest::about(zh));
                             cx.notify();
                         }),
                     ),
@@ -179,11 +361,13 @@ impl Desktop {
 
         for &page in Page::SIDEBAR {
             let active = self.state.page == page;
-            let label = if self.state.zh {
-                page.label_zh()
-            } else {
-                page.label()
-            };
+            let label = self.state.tr(match page {
+                Page::Search => "nav.search",
+                Page::Folders => "nav.folders",
+                Page::Filters => "nav.filters",
+                Page::Bookmarks => "nav.bookmarks",
+                Page::Settings => "nav.settings",
+            });
             let item = div()
                 .id(page.id())
                 .h(px(36.))
@@ -223,24 +407,79 @@ impl Desktop {
             .flex()
             .flex_col()
             .child(match self.state.page {
-                Page::Search => self.render_results(p, cx).into_any_element(),
+                Page::Search => self.render_search_page(p, cx).into_any_element(),
+                Page::Folders => self.render_folders(p, cx).into_any_element(),
+                Page::Filters => self.render_filters(p, cx).into_any_element(),
+                Page::Bookmarks => self.render_bookmarks(p, cx).into_any_element(),
                 Page::Settings => self.render_settings(p, cx).into_any_element(),
-                other => div()
-                    .id("placeholder")
-                    .flex_1()
-                    .p(px(24.))
-                    .child(format!(
-                        "{} — M1 placeholder (Everything parity in later milestones)",
-                        other.id()
-                    ))
-                    .into_any_element(),
             })
+    }
+
+    fn render_search_page(&self, p: Palette, cx: &mut Context<Self>) -> impl IntoElement {
+        div()
+            .id("search-page")
+            .flex_1()
+            .flex()
+            .min_h(px(0.))
+            .child(self.render_results(p, cx))
+            .child(self.render_preview_pane(p))
+    }
+
+    fn render_preview_pane(&self, p: Palette) -> impl IntoElement {
+        let title = self.state.tr("preview.title");
+        let body = if let Some(err) = &self.state.preview.error {
+            err.clone()
+        } else if self.state.preview.text.is_empty() {
+            self.state.tr("preview.empty").to_string()
+        } else {
+            self.state.preview.text.clone()
+        };
+        div()
+            .id("preview")
+            .w(px(280.))
+            .h_full()
+            .flex()
+            .flex_col()
+            .border_l_1()
+            .border_color(gpui_rgba(p.stroke))
+            .bg(gpui_rgba(p.layer))
+            .child(
+                div()
+                    .px(px(12.))
+                    .py(px(8.))
+                    .border_b_1()
+                    .border_color(gpui_rgba(p.stroke))
+                    .text_size(px(12.))
+                    .text_color(gpui_rgba(p.ink_2))
+                    .child(title),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .p(px(12.))
+                    .text_size(px(12.))
+                    .font_family(font_mono())
+                    .text_color(gpui_rgba(p.ink))
+                    .overflow_hidden()
+                    .child(body),
+            )
     }
 
     fn render_results(&self, p: Palette, cx: &mut Context<Self>) -> impl IntoElement {
         let total = self.state.snapshot.results.len();
         let win = self.state.results_table.window(total);
-        let mut body = div().id("results").flex_1().flex().flex_col().min_h(px(0.));
+        let content_h = total as f32 * self.state.results_table.row_height;
+        let viewport_h = self.state.results_table.viewport_height;
+        let scroll_y = self.state.results_table.scroll_y;
+        let bar = ScrollbarMetrics::compute(content_h, viewport_h, scroll_y, viewport_h);
+
+        let mut body = div()
+            .id("results")
+            .flex_1()
+            .flex()
+            .flex_col()
+            .min_h(px(0.))
+            .min_w(px(0.));
 
         body = body.child(self.render_header_row(p, cx));
 
@@ -253,7 +492,7 @@ impl Desktop {
 
         for idx in win.first..win.end() {
             if let Some(row) = self.state.snapshot.results.get(idx) {
-                let selected = self.state.selected == Some(idx);
+                let selected = self.state.results_table.selection.contains(idx);
                 let name = row.name.clone();
                 let path = row.path.clone();
                 let size = if row.is_dir {
@@ -262,6 +501,16 @@ impl Desktop {
                     format_size(row.size)
                 };
                 let glyph = if row.is_dir { "DIR" } else { "FILE" };
+                let name_w = self
+                    .state
+                    .results_table
+                    .displayed_width("name", std::time::Instant::now())
+                    .unwrap_or(220.0);
+                let size_w = self
+                    .state
+                    .results_table
+                    .displayed_width("size", std::time::Instant::now())
+                    .unwrap_or(88.0);
                 list = list.child(
                     div()
                         .id(("row", idx))
@@ -282,7 +531,7 @@ impl Desktop {
                                 .text_color(gpui_rgba(p.ink_3))
                                 .child(glyph),
                         )
-                        .child(div().w(px(220.)).child(name))
+                        .child(div().w(px(name_w)).child(name))
                         .child(
                             div()
                                 .flex_1()
@@ -292,9 +541,10 @@ impl Desktop {
                         )
                         .child(
                             div()
-                                .w(px(88.))
+                                .w(px(size_w))
                                 .text_color(gpui_rgba(p.ink_2))
                                 .font_family(font_mono())
+                                .font_features(tnum())
                                 .child(size),
                         )
                         .on_mouse_down(
@@ -303,13 +553,44 @@ impl Desktop {
                                 this.state.select_result(Some(idx));
                                 cx.notify();
                             }),
-                        ),
+                        )
+                        .on_mouse_move(cx.listener(move |this, _, _, cx| {
+                            this.state.hover_result_row(Some(idx));
+                            cx.notify();
+                        })),
                 );
             }
         }
 
-        body.child(list)
+        let mut row_area = div().id("row-area").flex().flex_1().min_h(px(0.));
+        row_area = row_area.child(list.flex_1());
+        if let Some(m) = bar {
+            row_area = row_area.child(
+                div()
+                    .id("scrollbar")
+                    .w(px(ScrollbarMetrics::WIDTH))
+                    .h_full()
+                    .relative()
+                    .bg(gpui_rgba(p.layer))
+                    .child(
+                        div()
+                            .id("thumb")
+                            .absolute()
+                            .top(px(m.thumb_y))
+                            .left(px(1.))
+                            .w(px(m.thumb_width - 2.))
+                            .h(px(m.thumb_height))
+                            .rounded(px(radius::CONTROL))
+                            .bg(gpui_rgba(p.stroke_strong)),
+                    ),
+            );
+        }
+
+        body.child(row_area)
             .on_scroll_wheel(cx.listener(|this, ev, _, cx| {
+                if !this.state.results_table.scroll_isolate.isolate_vertical {
+                    return;
+                }
                 let dy = ev.delta.pixel_delta(px(1.)).y.0;
                 let total = this.state.snapshot.results.len();
                 this.state.results_table.scroll_by(-dy, total);
@@ -332,6 +613,16 @@ impl Desktop {
                 ""
             }
         };
+        let name_w = self
+            .state
+            .results_table
+            .displayed_width("name", std::time::Instant::now())
+            .unwrap_or(220.0);
+        let size_w = self
+            .state
+            .results_table
+            .displayed_width("size", std::time::Instant::now())
+            .unwrap_or(88.0);
         div()
             .id("col-header")
             .h(px(32.))
@@ -349,7 +640,7 @@ impl Desktop {
             .child(
                 div()
                     .id("h-name")
-                    .w(px(220.))
+                    .w(px(name_w))
                     .child(format!("Name{}", mark(SortColumn::Name)))
                     .on_mouse_down(
                         MouseButton::Left,
@@ -375,7 +666,7 @@ impl Desktop {
             .child(
                 div()
                     .id("h-size")
-                    .w(px(88.))
+                    .w(px(size_w))
                     .child(format!("Size{}", mark(SortColumn::Size)))
                     .on_mouse_down(
                         MouseButton::Left,
@@ -387,7 +678,196 @@ impl Desktop {
             )
     }
 
+    fn render_list_page(
+        &self,
+        id: &'static str,
+        title: &str,
+        empty: &str,
+        rows: Vec<(String, String)>,
+        p: Palette,
+        cx: &mut Context<Self>,
+        on_activate: impl Fn(&mut Desktop, usize) + 'static + Clone,
+    ) -> impl IntoElement {
+        let mut list = div()
+            .id(format!("{id}-list"))
+            .flex_1()
+            .flex()
+            .flex_col()
+            .gap(px(2.))
+            .p(px(16.));
+        if rows.is_empty() {
+            list = list.child(
+                div()
+                    .text_color(gpui_rgba(p.ink_3))
+                    .child(empty.to_string()),
+            );
+        } else {
+            for (i, (primary, secondary)) in rows.into_iter().enumerate() {
+                let activate = on_activate.clone();
+                list = list.child(
+                    div()
+                        .id((id, i))
+                        .h(px(40.))
+                        .px(px(12.))
+                        .rounded(px(radius::CARD))
+                        .flex()
+                        .flex_col()
+                        .justify_center()
+                        .hover(|s| s.bg(gpui_rgba(p.hover)))
+                        .child(div().child(primary))
+                        .child(
+                            div()
+                                .text_size(px(11.))
+                                .text_color(gpui_rgba(p.ink_3))
+                                .child(secondary),
+                        )
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(move |this, _, _, cx| {
+                                activate(this, i);
+                                cx.notify();
+                            }),
+                        ),
+                );
+            }
+        }
+        div()
+            .id(id)
+            .flex_1()
+            .flex()
+            .flex_col()
+            .child(
+                div()
+                    .px(px(24.))
+                    .pt(px(20.))
+                    .text_size(px(20.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(title.to_string()),
+            )
+            .child(list)
+    }
+
+    fn render_folders(&self, p: Palette, cx: &mut Context<Self>) -> impl IntoElement {
+        let rows: Vec<_> = self
+            .state
+            .folders
+            .entries
+            .iter()
+            .map(|e| {
+                (
+                    e.path.clone(),
+                    if e.include { "include" } else { "exclude" }.into(),
+                )
+            })
+            .collect();
+        self.render_list_page(
+            "folders",
+            self.state.tr("folders.title"),
+            self.state.tr("folders.empty"),
+            rows,
+            p,
+            cx,
+            |this, _| {
+                this.state.status = "folders · select".into();
+            },
+        )
+    }
+
+    fn render_filters(&self, p: Palette, cx: &mut Context<Self>) -> impl IntoElement {
+        let rows: Vec<_> = self
+            .state
+            .filters
+            .entries
+            .iter()
+            .map(|e| (e.name.clone(), e.search.clone()))
+            .collect();
+        self.render_list_page(
+            "filters",
+            self.state.tr("filters.title"),
+            self.state.tr("filters.empty"),
+            rows,
+            p,
+            cx,
+            |this, idx| {
+                if let Some(q) = this.state.filters.apply_search(idx) {
+                    let q = q.to_string();
+                    this.state.submit_query(&q);
+                    this.state.navigate(Page::Search);
+                }
+            },
+        )
+    }
+
+    fn render_bookmarks(&self, p: Palette, cx: &mut Context<Self>) -> impl IntoElement {
+        let rows: Vec<_> = self
+            .state
+            .bookmarks
+            .entries
+            .iter()
+            .map(|e| (e.name.clone(), e.search.clone()))
+            .collect();
+        self.render_list_page(
+            "bookmarks",
+            self.state.tr("bookmarks.title"),
+            self.state.tr("bookmarks.empty"),
+            rows,
+            p,
+            cx,
+            |this, idx| {
+                if let Some(b) = this.state.bookmarks.entries.get(idx) {
+                    let q = b.search.clone();
+                    this.state.submit_query(&q);
+                    this.state.navigate(Page::Search);
+                }
+            },
+        )
+    }
+
+    fn settings_row(
+        &self,
+        id: &'static str,
+        label: &str,
+        value: &str,
+        p: Palette,
+        cx: &mut Context<Self>,
+        on_click: impl Fn(&mut Desktop, &mut Context<Self>) + 'static,
+    ) -> impl IntoElement {
+        div()
+            .id(id)
+            .h(px(control::HEIGHT))
+            .px(px(control::PAD_X))
+            .rounded(px(radius::CONTROL))
+            .bg(gpui_rgba(p.control))
+            .border_1()
+            .border_color(gpui_rgba(p.stroke))
+            .flex()
+            .items_center()
+            .justify_between()
+            .child(div().child(format!("{label}: {value}")))
+            .child(control_edge(&p))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this, _, _, cx| {
+                    on_click(this, cx);
+                    cx.notify();
+                }),
+            )
+    }
+
     fn render_settings(&self, p: Palette, cx: &mut Context<Self>) -> impl IntoElement {
+        let hotkey = self
+            .state
+            .settings
+            .hotkeys
+            .enabled_chords()
+            .first()
+            .map(|(_, c)| c.clone())
+            .unwrap_or_else(|| "off".into());
+        let backdrop = self
+            .state
+            .chrome
+            .effective_backdrop(false)
+            .as_str();
         div()
             .id("settings")
             .flex_1()
@@ -399,21 +879,95 @@ impl Desktop {
                 div()
                     .text_size(px(20.))
                     .font_weight(FontWeight::SEMIBOLD)
-                    .child(if self.state.zh { "设置" } else { "Settings" }),
+                    .child(self.state.tr("settings.title")),
             )
             .child(
                 div()
                     .text_color(gpui_rgba(p.ink_2))
+                    .child(self.state.tr("settings.intro")),
+            )
+            .child(self.settings_row(
+                "set-theme",
+                self.state.tr("settings.theme"),
+                self.state.settings.theme.as_str(),
+                p,
+                cx,
+                |this, _| {
+                    this.state.settings.cycle_theme();
+                    this.state.apply_settings();
+                },
+            ))
+            .child(self.settings_row(
+                "set-locale",
+                self.state.tr("settings.language"),
+                self.state.settings.locale.as_str(),
+                p,
+                cx,
+                |this, _| {
+                    this.state.settings.cycle_locale();
+                    this.state.apply_settings();
+                },
+            ))
+            .child(self.settings_row(
+                "set-source",
+                self.state.tr("settings.data_source"),
+                self.state.settings.data_source.as_str(),
+                p,
+                cx,
+                |this, _| {
+                    this.state.settings.cycle_data_source();
+                    this.state.apply_settings();
+                },
+            ))
+            .child(self.settings_row(
+                "set-hotkey",
+                self.state.tr("settings.hotkey"),
+                &format!(
+                    "{} ({})",
+                    if self.state.settings.hotkey_enabled {
+                        "on"
+                    } else {
+                        "off"
+                    },
+                    hotkey
+                ),
+                p,
+                cx,
+                |this, _| {
+                    let next = !this.state.settings.hotkey_enabled;
+                    this.state.settings.set_hotkey_enabled(next);
+                    this.state.apply_settings();
+                },
+            ))
+            .child(self.settings_row(
+                "set-backdrop",
+                "Backdrop",
+                backdrop,
+                p,
+                cx,
+                |this, _| {
+                    this.state.chrome.backdrop = match this.state.chrome.backdrop {
+                        BackdropKind::Mica => BackdropKind::Opaque,
+                        BackdropKind::Opaque => BackdropKind::Mica,
+                    };
+                    this.state.status =
+                        format!("backdrop · {}", this.state.chrome.backdrop.as_str());
+                },
+            ))
+            .child(
+                div()
+                    .text_color(gpui_rgba(p.ink_3))
+                    .text_size(px(12.))
                     .child(format!(
-                        "Theme: {} · Source: {} · {}",
-                        self.state.theme.as_str(),
-                        self.state.snapshot.configured_source.as_str(),
-                        self.state.snapshot.source_detail
+                        "Active: {} · {} · a11y: {}",
+                        self.state.snapshot.active_source.as_str(),
+                        self.state.snapshot.source_detail,
+                        self.state.a11y.last_announcement
                     )),
             )
             .child(
                 div()
-                    .id("cycle-theme")
+                    .id("seed-lists")
                     .h(px(control::HEIGHT))
                     .px(px(control::PAD_X))
                     .rounded(px(radius::CONTROL))
@@ -423,26 +977,30 @@ impl Desktop {
                     .flex()
                     .items_center()
                     .child(if self.state.zh {
-                        "循环主题 light → dark → system"
+                        "填充示例 Folders / Filters / Bookmarks"
                     } else {
-                        "Cycle theme light → dark → system"
+                        "Seed sample Folders / Filters / Bookmarks"
                     })
-                    .on_mouse_down(MouseButton::Left, cx.listener(|this, _, _, cx| {
-                        this.state.cycle_theme();
-                        cx.notify();
-                    })),
-            )
-            .child(
-                div()
-                    .text_color(gpui_rgba(p.ink_3))
-                    .text_size(px(12.))
-                    .child(
-                        "Win32 Everything-parity UI archived under legacy/. GPUI Argus rewrite is the UI SoT.",
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|this, _, _, cx| {
+                            this.state.folders.add(r"C:\");
+                            this.state.filters.add("Rust", "ext:rs");
+                            this.state.bookmarks.add("theme", "theme");
+                            let _ = this.state.persist_lists();
+                            this.state.status = "lists seeded".into();
+                            cx.notify();
+                        }),
                     ),
             )
     }
 
     fn render_status(&self, p: Palette) -> impl IntoElement {
+        let matches = if self.state.zh {
+            format!("{} 个对象", self.state.snapshot.match_count)
+        } else {
+            format!("{} objects", self.state.snapshot.match_count)
+        };
         div()
             .id("status")
             .h(px(28.))
@@ -456,13 +1014,187 @@ impl Desktop {
             .border_color(gpui_rgba(p.stroke))
             .text_size(px(12.))
             .text_color(gpui_rgba(p.ink_2))
-            .child(format!("{} objects", self.state.snapshot.match_count))
+            .child(matches)
             .child(SharedString::from(self.state.status.clone()))
+    }
+
+    fn render_tip_overlay(&self, p: Palette) -> Option<impl IntoElement> {
+        let text = self.state.tips.visible_text()?.to_string();
+        Some(
+            div()
+                .id("tip")
+                .absolute()
+                .bottom(px(40.))
+                .left(px(200.))
+                .px(px(10.))
+                .py(px(6.))
+                .rounded(px(radius::CARD))
+                .bg(gpui_rgba(p.layer_strong))
+                .border_1()
+                .border_color(gpui_rgba(p.stroke))
+                .text_size(px(12.))
+                .text_color(gpui_rgba(p.ink))
+                .child(text),
+        )
+    }
+
+    fn render_dialog_overlay(
+        &self,
+        p: Palette,
+        cx: &mut Context<Self>,
+    ) -> Option<impl IntoElement> {
+        let dlg = self.state.dialogs.open.as_ref()?;
+        let title = dlg.title.clone();
+        let body = dlg.body.clone();
+        let confirm = dlg.confirm_label.clone();
+        let cancel = dlg.cancel_label.clone();
+        let presence = self.state.dialogs.presence();
+        Some(
+            div()
+                .id("dialog-scrim")
+                .absolute()
+                .top(px(0.))
+                .left(px(0.))
+                .right(px(0.))
+                .bottom(px(0.))
+                .flex()
+                .items_center()
+                .justify_center()
+                .bg(gpui::Rgba {
+                    r: 0.,
+                    g: 0.,
+                    b: 0.,
+                    a: 0.35 * presence,
+                })
+                .child(
+                    div()
+                        .id("dialog")
+                        .w(px(360.))
+                        .p(px(20.))
+                        .rounded(px(radius::LG))
+                        .bg(gpui_rgba(p.layer_strong))
+                        .border_1()
+                        .border_color(gpui_rgba(p.stroke_strong))
+                        .opacity(0.85 + 0.15 * presence)
+                        .flex()
+                        .flex_col()
+                        .gap(px(12.))
+                        .child(
+                            div()
+                                .text_size(px(16.))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .child(title),
+                        )
+                        .child(div().text_color(gpui_rgba(p.ink_2)).child(body))
+                        .child(
+                            div()
+                                .flex()
+                                .gap(px(8.))
+                                .justify_end()
+                                .child(if cancel.is_empty() {
+                                    div().into_any_element()
+                                } else {
+                                    div()
+                                        .id("dlg-cancel")
+                                        .px(px(12.))
+                                        .py(px(6.))
+                                        .rounded(px(radius::CONTROL))
+                                        .bg(gpui_rgba(p.control))
+                                        .border_1()
+                                        .border_color(gpui_rgba(p.stroke))
+                                        .child(cancel)
+                                        .on_mouse_down(
+                                            MouseButton::Left,
+                                            cx.listener(|this, _, _, cx| {
+                                                this.state
+                                                    .dialogs
+                                                    .close(DialogOutcome::Cancelled);
+                                                cx.notify();
+                                            }),
+                                        )
+                                        .into_any_element()
+                                })
+                                .child(
+                                    div()
+                                        .id("dlg-ok")
+                                        .px(px(12.))
+                                        .py(px(6.))
+                                        .rounded(px(radius::CONTROL))
+                                        .bg(gpui_rgba(p.accent))
+                                        .text_color(gpui_rgba(p.on_accent))
+                                        .child(confirm)
+                                        .on_mouse_down(
+                                            MouseButton::Left,
+                                            cx.listener(|this, _, _, cx| {
+                                                this.state
+                                                    .dialogs
+                                                    .close(DialogOutcome::Confirmed);
+                                                cx.notify();
+                                            }),
+                                        ),
+                                ),
+                        ),
+                ),
+        )
+    }
+
+    fn render_flyout(&self, p: Palette, cx: &mut Context<Self>) -> Option<impl IntoElement> {
+        if !self.state.flyout.open {
+            return None;
+        }
+        debug_assert!(!self.state.flyout.style.drop_shadow);
+        Some(
+            div()
+                .id("theme-flyout")
+                .absolute()
+                .top(px(TITLEBAR_HEIGHT + dimension_f32("toolbarHeight")))
+                .right(px(12.))
+                .w(px(160.))
+                .p(px(6.))
+                .rounded(px(radius::FLYOUT))
+                .bg(gpui_rgba(p.layer_strong))
+                .border_1()
+                .border_color(gpui_rgba(p.stroke))
+                .flex()
+                .flex_col()
+                .gap(px(2.))
+                .children(
+                    [ThemeMode::Light, ThemeMode::Dark, ThemeMode::System]
+                        .into_iter()
+                        .map(|mode| {
+                            let label = mode.as_str();
+                            div()
+                                .id(("theme-opt", label))
+                                .h(px(28.))
+                                .px(px(10.))
+                                .rounded(px(radius::CONTROL))
+                                .flex()
+                                .items_center()
+                                .hover(|s| s.bg(gpui_rgba(p.hover)))
+                                .child(label)
+                                .on_mouse_down(
+                                    MouseButton::Left,
+                                    cx.listener(move |this, _, _, cx| {
+                                        this.state.theme = mode;
+                                        this.state.settings.theme = mode;
+                                        this.state.apply_settings();
+                                        this.state.flyout.dismiss();
+                                        cx.notify();
+                                    }),
+                                )
+                        }),
+                ),
+        )
     }
 }
 
 pub fn run_gpui_app(host: gau_host::Host) {
-    let _ = (rgb(0x0067c0), ThemeMode::Light); // keep theme import warm for compile checks
+    let _ = (
+        rgb(0x0067c0),
+        ThemeMode::Light,
+        DataSourceKind::Auto,
+        LocalePref::System,
+    );
     Application::new()
         .with_assets(Assets)
         .run(move |cx: &mut App| {
@@ -473,14 +1205,14 @@ pub fn run_gpui_app(host: gau_host::Host) {
                         window_bounds: Some(WindowBounds::Windowed(bounds)),
                         titlebar: Some(gpui::TitlebarOptions {
                             title: Some("goz · Argus UI".into()),
-                            appears_transparent: false,
+                            appears_transparent: true,
                             traffic_light_position: None,
                         }),
                         ..Default::default()
                     },
                     move |window, cx| {
                         window.set_rem_size(px(dimension_f32("unit")));
-                        cx.new(|_cx| Desktop::new(host.clone()))
+                        cx.new(|cx| Desktop::new(host.clone(), cx))
                     },
                 )
                 .expect("open window");

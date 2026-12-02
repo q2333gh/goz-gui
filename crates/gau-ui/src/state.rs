@@ -4,11 +4,15 @@ use std::time::Duration;
 
 use gau_host::{config_dir, settings_path, Host, SortColumn, UiSnapshot};
 
+use crate::a11y::A11yAnnouncer;
 use crate::caption::CaptionLayout;
+use crate::dialogs::DialogHost;
+use crate::flyout::FlyoutHost;
 use crate::i18n::{t, Locale, LocalePref};
 use crate::input_buf::SearchInput;
 use crate::nav::Page;
 use crate::pages::{BookmarksList, FiltersList, FoldersList, PreviewState, SettingsModel};
+use crate::presence::PresenceController;
 use crate::regions::{RegionCache, RegionKind};
 use crate::tables::VirtualTableState;
 use crate::theme::ThemeMode;
@@ -36,6 +40,10 @@ pub struct AppState {
     pub bookmarks: BookmarksList,
     pub preview: PreviewState,
     pub settings: SettingsModel,
+    pub dialogs: DialogHost,
+    pub flyout: FlyoutHost,
+    pub presence: PresenceController,
+    pub a11y: A11yAnnouncer,
     pub selected: Option<usize>,
     pub status: String,
     /// 兼容 Windows view：解析后的界面是否中文。
@@ -76,6 +84,10 @@ impl AppState {
             bookmarks: BookmarksList::load(&dir),
             preview: PreviewState::default(),
             settings,
+            dialogs: DialogHost::default(),
+            flyout: FlyoutHost::default(),
+            presence: PresenceController::default(),
+            a11y: A11yAnnouncer::default(),
             snapshot,
             host,
             regions: RegionCache::new(),
@@ -99,6 +111,8 @@ impl AppState {
             return;
         }
         self.page = page;
+        self.presence.navigate(page);
+        self.a11y.announce_page(page, self.zh);
         self.regions.apply_navigate();
         self.status = format!("page · {}", page.id());
     }
@@ -170,6 +184,20 @@ impl AppState {
                     self.snapshot.sort.as_str(),
                 );
             }
+            if outcome.results_changed {
+                self.a11y
+                    .announce_matches(self.snapshot.match_count, self.zh);
+            }
+            // Region replay：消费 dirty 并标记已重放。
+            for kind in [
+                RegionKind::Toolbar,
+                RegionKind::TableBody,
+                RegionKind::Status,
+            ] {
+                if self.regions.should_replay(kind) {
+                    self.regions.mark_replayed(kind);
+                }
+            }
             self.status = format!(
                 "{} · {} matches · {} ms · {}",
                 self.snapshot.active_source.as_str(),
@@ -178,6 +206,15 @@ impl AppState {
                 self.snapshot.source_detail
             );
         }
+        // tip 时序推进
+        if self.tips.should_rebuild_text() {
+            if let Some(i) = self.tips.hover_row() {
+                if let Some(r) = self.snapshot.results.get(i) {
+                    self.tips.set_text(format!("{} — {}", r.name, r.path));
+                }
+            }
+        }
+        let _ = self.tips.tick_visibility();
     }
 
     pub fn submit_query(&mut self, q: &str) {
@@ -220,8 +257,15 @@ impl AppState {
         self.results_table.selection.clear();
         if let Some(i) = index {
             self.results_table.selection.select_single(i);
-            let path = self.snapshot.results.get(i).map(|r| r.path.as_str());
-            self.preview.select_optional(path);
+            if let Some(r) = self.snapshot.results.get(i) {
+                self.preview.select_optional(Some(r.path.as_str()));
+                self.a11y.announce_selection(
+                    &r.name,
+                    &r.path,
+                    i,
+                    self.snapshot.results.len(),
+                );
+            }
         } else {
             self.preview.select_optional(None);
         }

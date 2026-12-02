@@ -26,23 +26,28 @@
 
 | 里程碑 | 内容 | 状态 |
 |--------|------|------|
-| **M1** | GPUI 壳 · 搜索框 · 侧栏 · 虚拟结果表 · stub 数据 · headless · 截图进 README | 进行中 |
-| **P1** | gozd 命名管道帧协议（移植 `legacy/src/client.rs`）· auto fallback | 待办 |
-| **P2** | 真 Input · 快捷键 · 主题 system · settings.json 全量 | 待办 |
-| **P3** | Folders / Filters / Bookmarks / Preview  parity | 待办 |
-| **P4** | 托盘 · 全局热键 · 安装器 | 待办 |
+| **M1** | GPUI 壳 · 搜索框 · 侧栏 · 虚拟结果表 · stub 数据 · headless · 截图进 README | ✅ |
+| **P1** | gozd 命名管道帧协议（`gau-host::pipe` + goz-core）· auto fallback | ✅ |
+| **P2** | 真 Input · locales · Settings 全量 · caption/Mica/motion/tips/dialogs | ✅ |
+| **P3** | Folders / Filters / Bookmarks / Preview parity | ✅ |
+| **P4** | 托盘 · 全局热键（语义 ✅；Win NotifyIcon / RegisterHotKey OS 挂接 🟡） | 🟡 |
+
+合规细项见 [argus-compliance-checklist.md](argus-compliance-checklist.md)。
 
 ## 分层 libs（「核心酷层层」）
 
 ```
-gau-host          UiSnapshot / Host::tick / stub|gozd
+gau-host          UiSnapshot / Host::tick / stub|gozd pipe / hotkey
     │
 gau-ui
-  theme.rs        Argus Palette / dimension / radius / control
-  regions.rs      RegionLedger 按因失效
-  tables.rs       VirtualTableState / RowWindow
-  nav.rs          Search·Folders·Filters·Bookmarks·Settings
-  Desktop         单根状态 + render 分区
+  theme.rs        Argus Palette / dimension / radius / control · TLS 缓存
+  regions.rs      RegionCache generation / replay
+  tables.rs       VirtualTableState / RowWindow / CellValues / WidthGlide
+  scrollbar.rs    自绘滚动条几何
+  input_buf.rs    SearchInput
+  pages/*         Folders/Filters/Bookmarks/Settings/Preview
+  a11y/flyout/dialogs/presence/tips/tray/caption/window_chrome
+  Desktop         单根状态 + Windows view 分区渲染
     │
 gau-shell         bin goz-gui
 ```

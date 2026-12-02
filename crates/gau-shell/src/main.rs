@@ -1,4 +1,4 @@
-//! Windows GPUI 壳入口（M1）。
+//! Windows GPUI 壳入口（Argus UI）。
 //!
 //! 默认拉起 Argus 风格 GPUI 窗口；`--headless` 仅冒烟打印后退出。
 //!
@@ -17,7 +17,7 @@ fn main() {
 
     if headless {
         let report = run_headless_smoke(&host, 4);
-        println!("goz-gui Argus M1 headless");
+        println!("goz-gui Argus UI headless");
         println!(
             "  configured={} active={} theme={}",
             snap.configured_source.as_str(),
@@ -42,7 +42,7 @@ fn main() {
         std::process::exit(1);
     }
 
-    println!("goz-gui Argus M1 — starting GPUI window…");
+    println!("goz-gui Argus UI — starting GPUI window…");
     println!(
         "  data-source={} · theme={} · {}",
         snap.configured_source.as_str(),

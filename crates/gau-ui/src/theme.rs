@@ -108,11 +108,7 @@ impl Palette {
     }
 
     pub fn for_mode(mode: ThemeMode) -> Self {
-        match mode {
-            ThemeMode::Light => Self::light(),
-            ThemeMode::Dark => Self::dark(),
-            ThemeMode::System => Self::light(),
-        }
+        cached_palette(mode)
     }
 
     pub fn dark_contrast_ok(self) -> bool {
@@ -175,6 +171,46 @@ pub mod radius {
     pub const CONTROL: f32 = 4.;
     pub const CARD: f32 = 6.;
     pub const LG: f32 = 8.;
+    pub const FLYOUT: f32 = 8.;
+}
+
+/// 线程本地 Palette 缓存（Argus T1：避免每帧重解析 theme.json）。
+fn cached_palette(mode: ThemeMode) -> Palette {
+    use std::cell::Cell;
+    thread_local! {
+        static MODE: Cell<Option<ThemeMode>> = const { Cell::new(None) };
+        static LIGHT: Cell<Option<Palette>> = const { Cell::new(None) };
+        static DARK: Cell<Option<Palette>> = const { Cell::new(None) };
+    }
+    let resolved = match mode {
+        ThemeMode::Dark => ThemeMode::Dark,
+        ThemeMode::Light | ThemeMode::System => ThemeMode::Light,
+    };
+    MODE.with(|m| {
+        if m.get() != Some(resolved) {
+            m.set(Some(resolved));
+        }
+    });
+    match resolved {
+        ThemeMode::Dark => DARK.with(|c| {
+            if let Some(p) = c.get() {
+                p
+            } else {
+                let p = Palette::from_mode(true);
+                c.set(Some(p));
+                p
+            }
+        }),
+        _ => LIGHT.with(|c| {
+            if let Some(p) = c.get() {
+                p
+            } else {
+                let p = Palette::from_mode(false);
+                c.set(Some(p));
+                p
+            }
+        }),
+    }
 }
 
 pub mod control {
@@ -254,5 +290,14 @@ mod tests {
         assert_eq!(dimension_f32("toolbarHeight"), 48.);
         assert_eq!(font_size(), 13.);
         assert_eq!(radius::CONTROL, 4.);
+        assert_eq!(radius::FLYOUT, 8.);
+    }
+
+    #[test]
+    fn palette_cache_stable_per_thread() {
+        let a = Palette::for_mode(ThemeMode::Light);
+        let b = Palette::for_mode(ThemeMode::Light);
+        assert_eq!(a.accent, b.accent);
+        assert_eq!(a.window_bg, b.window_bg);
     }
 }

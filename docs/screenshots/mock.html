@@ -6,6 +6,7 @@
 <style>
   :root {
     --accent: #0067c0;
+    --on-accent: #fff;
     --ink: #1b1c22;
     --ink-2: #5b5f6d;
     --ink-3: #8e92a0;
@@ -22,15 +23,17 @@
     --nav: 176px;
     --radius: 4px;
     --radius-card: 6px;
+    --radius-flyout: 8px;
     font-family: "Segoe UI Variable Text", "Segoe UI", "Microsoft YaHei UI", sans-serif;
     font-size: 13px;
     line-height: 1.4;
+    font-variant-numeric: tabular-nums;
     color: var(--ink);
   }
   * { box-sizing: border-box; }
   body {
     margin: 0;
-    background: #cfd3dc;
+    background: linear-gradient(145deg, #c8ceda 0%, #dfe3eb 45%, #b8c0ce 100%);
     min-height: 100vh;
     display: grid;
     place-items: center;
@@ -44,19 +47,24 @@
     overflow: hidden;
     display: flex;
     flex-direction: column;
-    box-shadow: 0 18px 48px rgba(0,0,0,.18);
+    position: relative;
   }
   .titlebar {
     height: 32px;
     display: flex;
     align-items: center;
-    justify-content: space-between;
+    gap: 8px;
     padding: 0 10px 0 14px;
     background: var(--layer-strong);
     border-bottom: 1px solid var(--stroke);
   }
-  .title { color: var(--ink-2); font-size: 12px; }
-  .caption { display: flex; gap: 10px; color: var(--ink-3); font-size: 11px; }
+  .brand-cap { color: var(--accent); font-weight: 600; font-size: 13px; }
+  .title { color: var(--ink-2); font-size: 12px; flex: 1; }
+  .caption { display: flex; gap: 4px; color: var(--ink-3); font-size: 12px; }
+  .caption span {
+    width: 36px; height: 24px; display: grid; place-items: center;
+    border-radius: var(--radius);
+  }
   .toolbar {
     height: var(--toolbar);
     display: flex;
@@ -66,17 +74,11 @@
     background: var(--layer-strong);
     border-bottom: 1px solid var(--stroke);
   }
-  .brand {
-    color: var(--accent);
-    font-weight: 600;
-    font-size: 15px;
-    letter-spacing: .02em;
-  }
   .search {
     flex: 1;
     height: 32px;
     border-radius: var(--radius);
-    border: 1px solid var(--stroke);
+    border: 1px solid var(--accent);
     background: var(--control);
     display: flex;
     align-items: center;
@@ -85,7 +87,7 @@
     box-shadow: inset 0 -1px 0 rgba(0,0,0,.06);
   }
   .search span { color: var(--ink); }
-  .theme-btn {
+  .theme-btn, .about-btn {
     height: 24px;
     padding: 0 8px;
     border-radius: var(--radius);
@@ -126,9 +128,49 @@
     border-radius: 3px;
     opacity: .85;
   }
-  .main { flex: 1; display: flex; flex-direction: column; min-width: 0; background: var(--window); }
+  .main { flex: 1; display: flex; min-width: 0; background: var(--window); }
+  .results { flex: 1; display: flex; flex-direction: column; min-width: 0; }
+  .row-area { flex: 1; display: flex; min-height: 0; }
+  .rows { flex: 1; overflow: hidden; }
+  .scrollbar {
+    width: 10px;
+    background: var(--layer);
+    position: relative;
+  }
+  .thumb {
+    position: absolute;
+    top: 24px;
+    left: 1px;
+    width: 8px;
+    height: 96px;
+    border-radius: var(--radius);
+    background: var(--stroke-strong);
+  }
+  .preview {
+    width: 280px;
+    border-left: 1px solid var(--stroke);
+    background: var(--layer);
+    display: flex;
+    flex-direction: column;
+  }
+  .preview h3 {
+    margin: 0;
+    padding: 8px 12px;
+    font-size: 12px;
+    font-weight: 500;
+    color: var(--ink-2);
+    border-bottom: 1px solid var(--stroke);
+  }
+  .preview pre {
+    margin: 0;
+    padding: 12px;
+    font-family: "Cascadia Mono", Consolas, monospace;
+    font-size: 12px;
+    white-space: pre-wrap;
+    color: var(--ink);
+  }
   .header, .row {
-    height: 32px;
+    height: 28px;
     display: grid;
     grid-template-columns: 36px 220px 1fr 88px;
     gap: 8px;
@@ -159,18 +201,30 @@
     color: var(--ink-2);
     font-size: 12px;
   }
+  .tip {
+    position: absolute;
+    left: 200px;
+    bottom: 40px;
+    padding: 6px 10px;
+    border-radius: var(--radius-card);
+    background: var(--layer-strong);
+    border: 1px solid var(--stroke);
+    font-size: 12px;
+    /* Argus F1: no drop shadow */
+  }
 </style>
 </head>
 <body>
   <div class="window">
     <div class="titlebar">
+      <div class="brand-cap">goz</div>
       <div class="title">goz · Argus UI</div>
       <div class="caption"><span>—</span><span>□</span><span>×</span></div>
     </div>
     <div class="toolbar">
-      <div class="brand">goz</div>
       <div class="search"><span>theme</span></div>
-      <div class="theme-btn">light</div>
+      <div class="theme-btn">Theme</div>
+      <div class="about-btn">?</div>
     </div>
     <div class="body">
       <aside class="nav">
@@ -181,23 +235,41 @@
         <div class="nav-item"><div class="glyph"></div>Settings</div>
       </aside>
       <section class="main">
-        <div class="header">
-          <div></div><div>Name ↑</div><div>Path</div><div>Size</div>
+        <div class="results">
+          <div class="header">
+            <div></div><div>Name ↑</div><div>Path</div><div>Size</div>
+          </div>
+          <div class="row-area">
+            <div class="rows">
+              <div class="row selected"><div class="tag">FILE</div><div>theme.json</div><div class="muted">C:\code\goz-gui\resources\theme.json</div><div class="mono muted">4.5 KB</div></div>
+              <div class="row"><div class="tag">FILE</div><div>regions.rs</div><div class="muted">C:\code\goz-gui\crates\gau-ui\src\regions.rs</div><div class="mono muted">6.1 KB</div></div>
+              <div class="row"><div class="tag">FILE</div><div>tables.rs</div><div class="muted">C:\code\goz-gui\crates\gau-ui\src\tables.rs</div><div class="mono muted">12 KB</div></div>
+              <div class="row"><div class="tag">FILE</div><div>pipe.rs</div><div class="muted">C:\code\goz-gui\crates\gau-host\src\pipe.rs</div><div class="mono muted">13 KB</div></div>
+              <div class="row"><div class="tag">DIR</div><div>gau-ui</div><div class="muted">C:\code\goz-gui\crates\gau-ui</div><div class="mono muted"></div></div>
+              <div class="row"><div class="tag">FILE</div><div>README.md</div><div class="muted">C:\code\goz-gui\README.md</div><div class="mono muted">8 KB</div></div>
+              <div class="row"><div class="tag">FILE</div><div>goz-gui.exe</div><div class="muted">C:\Program Files\goz-gui\goz-gui.exe</div><div class="mono muted">5.0 MB</div></div>
+              <div class="row"><div class="tag">FILE</div><div>gozd.exe</div><div class="muted">C:\Program Files\goz\gozd.exe</div><div class="mono muted">3.0 MB</div></div>
+              <div class="row"><div class="tag">DIR</div><div>Argus</div><div class="muted">C:\code\Argus</div><div class="mono muted"></div></div>
+              <div class="row"><div class="tag">FILE</div><div>motion.json</div><div class="muted">C:\code\goz-gui\resources\motion.json</div><div class="mono muted">1.2 KB</div></div>
+            </div>
+            <div class="scrollbar"><div class="thumb"></div></div>
+          </div>
         </div>
-        <div class="row selected"><div class="tag">FILE</div><div>theme.json</div><div class="muted">C:\code\goz-gui\resources\theme.json</div><div class="mono muted">4.5 KB</div></div>
-        <div class="row"><div class="tag">FILE</div><div>regions.rs</div><div class="muted">C:\code\goz-gui\crates\gau-ui\src\regions.rs</div><div class="mono muted">6.1 KB</div></div>
-        <div class="row"><div class="tag">FILE</div><div>tables.rs</div><div class="muted">C:\code\goz-gui\crates\gau-ui\src\tables.rs</div><div class="mono muted">3.0 KB</div></div>
-        <div class="row"><div class="tag">DIR</div><div>gau-ui</div><div class="muted">C:\code\goz-gui\crates\gau-ui</div><div class="mono muted"></div></div>
-        <div class="row"><div class="tag">FILE</div><div>README.md</div><div class="muted">C:\code\goz-gui\README.md</div><div class="mono muted">12 KB</div></div>
-        <div class="row"><div class="tag">FILE</div><div>goz-gui.exe</div><div class="muted">C:\Program Files\goz-gui\goz-gui.exe</div><div class="mono muted">5.0 MB</div></div>
-        <div class="row"><div class="tag">FILE</div><div>gozd.exe</div><div class="muted">C:\Program Files\goz\gozd.exe</div><div class="mono muted">3.0 MB</div></div>
-        <div class="row"><div class="tag">DIR</div><div>Argus</div><div class="muted">C:\code\Argus</div><div class="mono muted"></div></div>
+        <aside class="preview">
+          <h3>Preview</h3>
+          <pre>{
+  "accent": "#0067c0",
+  "fontSize": 13,
+  "lineHeight": 1.4
+}</pre>
+        </aside>
       </section>
     </div>
     <div class="status">
-      <span>1 objects</span>
-      <span>stub · 1 matches · 0 ms · stub</span>
+      <span>10 objects</span>
+      <span>stub · 10 matches · 0 ms · stub</span>
     </div>
+    <div class="tip">theme.json — C:\code\goz-gui\resources\theme.json</div>
   </div>
 </body>
 </html>
