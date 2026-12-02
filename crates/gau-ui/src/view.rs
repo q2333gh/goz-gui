@@ -63,12 +63,22 @@ impl Desktop {
         let key = ev.keystroke.key.as_str();
         let mods = &ev.keystroke.modifiers;
 
-        if key.eq_ignore_ascii_case("escape") {
-            if self.state.dialogs.is_open() {
+        // 对话框打开时吞掉其它快捷键，避免误开结果。
+        if self.state.dialogs.is_open() {
+            if key.eq_ignore_ascii_case("escape") {
                 self.state.dialogs.close(DialogOutcome::Cancelled);
                 cx.notify();
                 return;
             }
+            if key.eq_ignore_ascii_case("enter") {
+                self.state.dialogs.close(DialogOutcome::Confirmed);
+                cx.notify();
+                return;
+            }
+            return;
+        }
+
+        if key.eq_ignore_ascii_case("escape") {
             if self.state.flyout.open
                 || self.state.search_chrome.menu_open.is_some()
                 || self.state.search_chrome.context_row.is_some()
@@ -268,9 +278,31 @@ impl Render for Desktop {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = Palette::for_mode(self.state.theme);
         let client_w = f32::from(window.bounds().size.width);
+        let client_h = f32::from(window.bounds().size.height);
         let _compact = WindowChrome::compact_level(client_w);
         let zoom = self.state.chrome.content_zoom;
         window.set_rem_size(px(dimension_f32("unit") * zoom));
+        // 结果区视口高度：总高 − 标题/菜单/工具/筛选/Find/状态 约值。
+        let chrome_h = TITLEBAR_HEIGHT
+            + 22.0
+            + dimension_f32("toolbarHeight")
+            + if self.state.search_chrome.show_filter_bar {
+                26.0
+            } else {
+                0.0
+            }
+            + if self.state.search_chrome.find_bar.visible {
+                28.0
+            } else {
+                0.0
+            }
+            + if self.state.search_chrome.show_status_bar {
+                22.0
+            } else {
+                0.0
+            }
+            + dimension_f32("resultHeaderHeight");
+        self.state.results_table.viewport_height = (client_h - chrome_h).max(120.0);
 
         for kind in [RegionKind::Navigation, RegionKind::Page] {
             if self.state.regions.should_replay(kind) {
@@ -391,18 +423,26 @@ impl Desktop {
             .hover(|s| s.bg(gpui_rgba(p.hover)))
             .on_mouse_down(
                 MouseButton::Left,
-                cx.listener(move |this, _, _, cx| {
+                cx.listener(move |this, _, window, cx| {
                     match btn {
                         CaptionButton::Close => {
                             this.state.tray.apply(crate::tray::TrayAction::Quit);
-                            this.state.status = "exit requested".into();
+                            this.state.status = "exit".into();
+                            window.remove_window();
                         }
                         CaptionButton::Minimize => {
                             this.state.tray.apply(crate::tray::TrayAction::Hide);
-                            this.state.status = "hidden to tray".into();
+                            this.state.status = "minimized".into();
+                            window.minimize_window();
                         }
                         CaptionButton::Maximize => {
                             this.state.caption.maximized = !this.state.caption.maximized;
+                            this.state.status = if this.state.caption.maximized {
+                                "maximized".into()
+                            } else {
+                                "restored".into()
+                            };
+                            window.zoom_window();
                         }
                     }
                     cx.notify();
@@ -924,13 +964,16 @@ impl Desktop {
         let total = self.state.snapshot.results.len();
         const COLS: usize = 6;
         const CELL: f32 = 88.0;
+        const GAP: f32 = 8.0;
+        let row_stride = CELL + GAP;
         let rows = total.div_ceil(COLS).max(1);
-        let content_h = rows as f32 * (CELL + 8.0);
-        let viewport_h = self.state.results_table.viewport_height;
-        let scroll_y = self.state.results_table.scroll_y;
+        let content_h = rows as f32 * row_stride;
+        let viewport_h = self.state.results_table.viewport_height.max(row_stride);
+        let max_y = (content_h - viewport_h).max(0.0);
+        let scroll_y = self.state.results_table.scroll_y.clamp(0.0, max_y);
         let bar = ScrollbarMetrics::compute(content_h, viewport_h, scroll_y, viewport_h);
-        let first_row = ((scroll_y / (CELL + 8.0)) as usize).saturating_sub(1);
-        let visible_rows = ((viewport_h / (CELL + 8.0)) as usize + 3).max(4);
+        let first_row = ((scroll_y / row_stride) as usize).saturating_sub(1);
+        let visible_rows = ((viewport_h / row_stride) as usize + 3).max(4);
         let end_row = (first_row + visible_rows).min(rows);
 
         let mut grid = div()
@@ -1037,8 +1080,16 @@ impl Desktop {
                     return;
                 }
                 let dy = f32::from(ev.delta.pixel_delta(px(1.)).y);
+                const COLS: usize = 6;
+                const CELL: f32 = 88.0;
+                const GAP: f32 = 8.0;
                 let total = this.state.snapshot.results.len();
-                this.state.results_table.scroll_by(-dy, total);
+                let rows = total.div_ceil(COLS).max(1) as f32;
+                let content_h = rows * (CELL + GAP);
+                let view_h = this.state.results_table.viewport_height.max(CELL + GAP);
+                let max_y = (content_h - view_h).max(0.0);
+                this.state.results_table.scroll_y =
+                    (this.state.results_table.scroll_y - dy).clamp(0.0, max_y);
                 this.state
                     .regions
                     .invalidate(RegionKind::TableBody, "scroll");
@@ -1465,8 +1516,17 @@ impl Desktop {
             rows,
             p,
             cx,
-            |this, _| {
-                this.state.status = "folders · select".into();
+            |this, idx| {
+                if let Some(e) = this.state.folders.entries.get(idx) {
+                    let q = if e.path.contains(':') {
+                        e.path.clone()
+                    } else {
+                        format!("path:{}", e.path)
+                    };
+                    this.state.submit_query(&q);
+                    this.state.navigate(Page::Search);
+                    this.state.status = format!("folder scope · {}", e.path);
+                }
             },
         )
     }
@@ -1720,13 +1780,30 @@ impl Desktop {
             indicators.push_str(filter);
             indicators.push(' ');
         }
-        let mid = format!(
-            "{}· {} · {}ms · {}",
-            indicators,
-            self.state.snapshot.active_source.as_str(),
-            self.state.snapshot.search_ms,
-            self.state.snapshot.source_detail
-        );
+        let action = if !self.state.status.is_empty() && self.state.status != "ready" {
+            self.state.status.clone()
+        } else if !self.state.search_chrome.last_action.is_empty() {
+            self.state.search_chrome.last_action.clone()
+        } else {
+            String::new()
+        };
+        let mid = if !action.is_empty() {
+            format!(
+                "{action}  ·  {}{} · {}ms · {}",
+                indicators,
+                self.state.snapshot.active_source.as_str(),
+                self.state.snapshot.search_ms,
+                self.state.snapshot.source_detail
+            )
+        } else {
+            format!(
+                "{}· {} · {}ms · {}",
+                indicators,
+                self.state.snapshot.active_source.as_str(),
+                self.state.snapshot.search_ms,
+                self.state.snapshot.source_detail
+            )
+        };
         let details = self.state.search_chrome.results_view == ResultsView::Details;
         div()
             .id("status")
@@ -1772,7 +1849,7 @@ impl Desktop {
                     .on_mouse_down(
                         MouseButton::Left,
                         cx.listener(|this, _, _, cx| {
-                            this.state.toggle_results_view();
+                            this.state.search_chrome.results_view = ResultsView::Thumbnails;
                             cx.notify();
                         }),
                     ),
@@ -2082,7 +2159,17 @@ fn spawn_ticker(window: WindowHandle<Desktop>, cx: &mut App) {
     cx.spawn(async move |cx| loop {
         Timer::after(UI_TICK).await;
         let ok = window
-            .update(cx, |desktop, _win, cx| {
+            .update(cx, |desktop, win, cx| {
+                if let Some(op) = desktop.state.pending_window_op.take() {
+                    match op {
+                        crate::state::WindowOp::Close => {
+                            win.remove_window();
+                            return;
+                        }
+                        crate::state::WindowOp::Minimize => win.minimize_window(),
+                        crate::state::WindowOp::Zoom => win.zoom_window(),
+                    }
+                }
                 desktop.state.apply_host_tick();
                 cx.notify();
             })

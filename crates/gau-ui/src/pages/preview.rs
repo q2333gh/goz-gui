@@ -23,10 +23,14 @@ impl PreviewState {
     }
 
     pub fn set_path(&mut self, path: impl Into<String>) {
+        self.set_path_with_kind(path, false);
+    }
+
+    pub fn set_path_with_kind(&mut self, path: impl Into<String>, is_dir: bool) {
         let path = path.into();
         self.path = Some(path.clone());
         self.error = None;
-        if path.ends_with('\\') || path.ends_with('/') {
+        if is_dir || path.ends_with('\\') || path.ends_with('/') {
             self.kind = PreviewKind::Folder;
             self.text = format!("Folder\n{path}");
             return;
@@ -59,8 +63,12 @@ impl PreviewState {
 
     /// 选中结果路径；`None` 清空。
     pub fn select_optional(&mut self, path: Option<&str>) {
+        self.select_optional_row(path, false);
+    }
+
+    pub fn select_optional_row(&mut self, path: Option<&str>, is_dir: bool) {
         match path {
-            Some(p) if !p.is_empty() => self.set_path(p),
+            Some(p) if !p.is_empty() => self.set_path_with_kind(p, is_dir),
             _ => self.clear(),
         }
     }
@@ -83,6 +91,8 @@ mod tests {
     fn folder_kind() {
         let mut p = PreviewState::default();
         p.set_path(r"C:\code\");
+        assert_eq!(p.kind, PreviewKind::Folder);
+        p.set_path_with_kind(r"C:\code\Argus", true);
         assert_eq!(p.kind, PreviewKind::Folder);
     }
 }

@@ -421,14 +421,16 @@ impl Host {
             let match_path = g.match_path;
             let started = Instant::now();
             let rows = match source {
-                DataSourceKind::Gozd => search_gozd(&q, match_case).unwrap_or_else(|e| {
-                    g.snap.last_error = Some(e);
-                    g.snap.active_source = DataSourceKind::Stub;
-                    g.snap.source_detail = "fallback-stub · gozd unavailable".into();
-                    g.snap.gozd_ready = false;
-                    out.status_changed = true;
-                    stub_search(&q, match_case, match_path).0
-                }),
+                DataSourceKind::Gozd => {
+                    search_gozd(&q, match_case, match_path).unwrap_or_else(|e| {
+                        g.snap.last_error = Some(e);
+                        g.snap.active_source = DataSourceKind::Stub;
+                        g.snap.source_detail = "fallback-stub · gozd unavailable".into();
+                        g.snap.gozd_ready = false;
+                        out.status_changed = true;
+                        stub_search(&q, match_case, match_path).0
+                    })
+                }
                 _ => stub_search(&q, match_case, match_path).0,
             };
             g.snap.search_ms = started.elapsed().as_millis() as u64;
@@ -487,8 +489,20 @@ fn try_probe_gozd() -> Option<(DataSourceKind, String)> {
     pipe::probe().map(|d| (DataSourceKind::Gozd, d))
 }
 
-fn search_gozd(query: &str, match_case: bool) -> Result<Vec<ResultRow>, String> {
-    pipe::search_with_options(query, match_case)
+fn search_gozd(query: &str, match_case: bool, match_path: bool) -> Result<Vec<ResultRow>, String> {
+    // gozd QueryRequest 暂无独立 match_path 字段：用 path: 改写近似 Everything Match Path。
+    let q = if match_path {
+        let t = query.trim();
+        if t.is_empty() || t.contains(':') || t.contains('|') || t.contains('!') || t.contains('<')
+        {
+            t.to_string()
+        } else {
+            format!("path:{t}")
+        }
+    } else {
+        query.to_string()
+    };
+    pipe::search_with_options(&q, match_case)
 }
 
 fn stub_search(query: &str, match_case: bool, match_path: bool) -> (Vec<ResultRow>, u64) {

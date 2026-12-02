@@ -55,6 +55,15 @@ pub struct AppState {
     pub zh: bool,
     /// 双击打开：上次单击的行与时间。
     pub last_row_click: Option<(usize, std::time::Instant)>,
+    /// 标题栏 / File→Exit 请求的窗口操作（由 view ticker 执行）。
+    pub pending_window_op: Option<WindowOp>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WindowOp {
+    Close,
+    Minimize,
+    Zoom,
 }
 
 impl AppState {
@@ -104,6 +113,7 @@ impl AppState {
             search_chrome: SearchChrome::default(),
             zh,
             last_row_click: None,
+            pending_window_op: None,
         }
     }
 
@@ -576,7 +586,28 @@ impl AppState {
         match (menu, item) {
             ("File", "Exit") => {
                 self.tray.apply(crate::tray::TrayAction::Quit);
-                self.status = "exit requested".into();
+                self.pending_window_op = Some(WindowOp::Close);
+                self.status = "exit".into();
+            }
+            ("File", "Export...") => {
+                let n = self.snapshot.results.len();
+                let dir = config_dir();
+                let path = dir.join("export-results.csv");
+                let mut csv = String::from("Name,Path,Size,Modified,IsDir\n");
+                for r in &self.snapshot.results {
+                    csv.push_str(&format!(
+                        "\"{}\",\"{}\",{},{},{}\n",
+                        r.name.replace('"', "\"\""),
+                        r.path.replace('"', "\"\""),
+                        r.size,
+                        r.modified_ms,
+                        r.is_dir
+                    ));
+                }
+                match std::fs::create_dir_all(&dir).and_then(|_| std::fs::write(&path, csv)) {
+                    Ok(()) => self.status = format!("exported {n} → {}", path.display()),
+                    Err(e) => self.status = format!("export failed · {e}"),
+                }
             }
             ("File", "New Window") => {
                 self.status = "new window · not available in single-instance build".into();
@@ -706,7 +737,8 @@ impl AppState {
         if let Some(i) = index {
             self.results_table.selection.select_single(i);
             if let Some(r) = self.snapshot.results.get(i) {
-                self.preview.select_optional(Some(r.path.as_str()));
+                self.preview
+                    .select_optional_row(Some(r.path.as_str()), r.is_dir);
                 self.a11y
                     .announce_selection(&r.name, &r.path, i, self.snapshot.results.len());
             }

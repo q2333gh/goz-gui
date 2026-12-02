@@ -28,14 +28,14 @@
 | M3 | tip 250ms / 500ms | ✅ | `TipController` |
 | F1 | 菜单浮层关投影 | ✅ | `FlyoutStyle.drop_shadow = false` |
 | F2 | dialogs | ✅ | About / Confirm 宿主 |
-| P1 | 托盘 | 🟡 | `TrayState` 语义完成；Win NotifyIcon 待 OS 挂接 |
+| P1 | 托盘 | 🟡 | `TrayState` + 标题栏关/最小化已接 GPUI；NotifyIcon 待 OS |
 | P2 | 全局热键 | 🟡 | `HotkeyConfig` + Settings；RegisterHotKey 待 OS 挂接 |
 | P3 | a11y 文字上报 | ✅ | `A11yAnnouncer` |
 | D1 | gozd 真管道 | ✅ | `gau-host::pipe` + goz-core 帧协议 |
 | D2 | Folders/Filters/Bookmarks/Preview | ✅ | CSV + 左侧停靠（与结果表并存）+ Preview |
 | D3 | Settings 完整 | ✅ | theme/locale/source/hotkey/backdrop |
 | D4 | 菜单栏 / Match Case·Path / 筛选栏 / 历史 | ✅ | 横向 filter chips + menu/toolbar + history flyout |
-| D5 | Date Modified / Type 列 + 结果右键菜单 | ✅ | Open/Open Path/Copy/Properties |
+| D5 | Date Modified / Type 列 + 结果右键菜单 | ✅ | Open=关联启动；Open Path=explorer /select |
 | D7 | Find in results（Ctrl+F / F3） | ✅ | `FindBar` + `find_in_names` |
 | D8 | 搜索历史下拉 + Thumbnails 网格 | ✅ | flyout `history` · `render_thumbnails` |
 | D6 | 状态栏指示器 + Details/Thumbs | ✅ | Case/Path/Filter + 选中尺寸/日期 |

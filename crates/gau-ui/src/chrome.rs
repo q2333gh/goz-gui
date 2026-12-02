@@ -142,13 +142,8 @@ impl Default for SearchChrome {
             match_case: false,
             match_path: false,
             filter_idx: 0,
-            history: vec![
-                "theme".into(),
-                "ext:rs".into(),
-                "folder:".into(),
-                "goz".into(),
-            ],
-            history_pos: Some(0),
+            history: Vec::new(),
+            history_pos: None,
             left_dock: LeftDock::None,
             results_view: ResultsView::Details,
             context_row: None,
@@ -361,25 +356,39 @@ pub fn copy_text_to_clipboard(text: &str) -> String {
     }
 }
 
-/// 打开结果 / 所在路径（Windows 用 explorer；其它平台返回提示串）。
+/// 打开结果 / 所在路径。
+/// - `open_containing`：资源管理器选中该文件
+/// - 否则：目录用 explorer，文件用 `cmd /C start` 按关联打开
 pub fn activate_path(path: &str, open_containing: bool) -> String {
     let p = Path::new(path);
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
+        use std::process::Command;
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-        let mut cmd = std::process::Command::new("explorer");
         if open_containing {
+            let mut cmd = Command::new("explorer");
             if let Some(parent) = p.parent() {
                 cmd.arg(format!("/select,{}", p.display()));
                 let _ = cmd.creation_flags(CREATE_NO_WINDOW).spawn();
-                format!("open-path · {}", parent.display())
-            } else {
-                let _ = cmd.arg(path).creation_flags(CREATE_NO_WINDOW).spawn();
-                format!("open · {path}")
+                return format!("open-path · {}", parent.display());
             }
-        } else {
             let _ = cmd.arg(path).creation_flags(CREATE_NO_WINDOW).spawn();
+            return format!("open-path · {path}");
+        }
+        let is_dir = p.is_dir() || path.ends_with('\\') || path.ends_with('/');
+        if is_dir {
+            let _ = Command::new("explorer")
+                .arg(path)
+                .creation_flags(CREATE_NO_WINDOW)
+                .spawn();
+            format!("open-folder · {path}")
+        } else {
+            // Shell association open (not explorer-select).
+            let _ = Command::new("cmd")
+                .args(["/C", "start", "", path])
+                .creation_flags(CREATE_NO_WINDOW)
+                .spawn();
             format!("open · {path}")
         }
     }
@@ -388,6 +397,19 @@ pub fn activate_path(path: &str, open_containing: bool) -> String {
         let _ = (p, open_containing);
         format!("open-hint · {path}")
     }
+}
+
+/// Match Path 开启时，尽量把普通词改写成 gozd/Everything 可匹配路径的查询。
+pub fn rewrite_query_for_match_path(query: &str, match_path: bool) -> String {
+    let q = query.trim();
+    if !match_path || q.is_empty() {
+        return q.to_string();
+    }
+    // 已有修饰符 / 运算符则原样交给引擎。
+    if q.contains(':') || q.contains('|') || q.contains('!') || q.contains('<') {
+        return q.to_string();
+    }
+    format!("path:{q}")
 }
 
 /// Unix ms → `YYYY-MM-DD HH:MM`（本地近似用 UTC 显示，避免 chrono 依赖）。
@@ -433,10 +455,18 @@ mod tests {
     #[test]
     fn history_back_forward() {
         let mut c = SearchChrome::default();
+        assert!(c.history.is_empty());
         c.push_history("a");
         c.push_history("b");
         assert_eq!(c.history_back(), Some("a"));
         assert_eq!(c.history_forward(), Some("b"));
+    }
+
+    #[test]
+    fn rewrite_match_path_prefixes_simple_terms() {
+        assert_eq!(rewrite_query_for_match_path("foo", true), "path:foo");
+        assert_eq!(rewrite_query_for_match_path("ext:rs", true), "ext:rs");
+        assert_eq!(rewrite_query_for_match_path("foo", false), "foo");
     }
 
     #[test]
