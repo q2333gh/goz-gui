@@ -1,12 +1,10 @@
 //! Windows GPUI Desktop 渲染（Argus 控件面 + 分层区域）。
 
-use std::sync::Arc;
-
 use gau_host::{format_size, DataSourceKind, SortColumn, UI_TICK};
 use gpui::{
-    div, prelude::*, px, rgb, svg, App, Application, Bounds, Context, FocusHandle,
-    InteractiveElement, IntoElement, KeyDownEvent, ParentElement, SharedString, Styled, Timer,
-    Window, WindowBounds, WindowHandle, WindowOptions,
+    div, prelude::*, px, rgb, svg, App, Application, Bounds, Context, FocusHandle, FontWeight,
+    InteractiveElement, IntoElement, KeyDownEvent, MouseButton, ParentElement, SharedString,
+    Styled, Timer, Window, WindowBounds, WindowHandle, WindowOptions,
 };
 
 use crate::assets::Assets;
@@ -21,7 +19,7 @@ use crate::theme::{
     control, dimension_f32, font_mono, font_sans, font_size, line_height_factor,
     nav_rail_width_f32, radius, Palette, Rgba, ThemeMode,
 };
-use crate::window_chrome::BackdropKind;
+use crate::window_chrome::{BackdropKind, WindowChrome};
 
 fn gpui_rgba(c: Rgba) -> gpui::Rgba {
     gpui::Rgba {
@@ -30,10 +28,6 @@ fn gpui_rgba(c: Rgba) -> gpui::Rgba {
         b: c.b,
         a: c.a,
     }
-}
-
-fn tnum() -> gpui::FontFeatures {
-    gpui::FontFeatures(Arc::new(vec![("tnum".into(), 1)]))
 }
 
 fn control_edge(p: &Palette) -> gpui::Div {
@@ -120,8 +114,8 @@ impl Desktop {
 impl Render for Desktop {
     fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let p = Palette::for_mode(self.state.theme);
-        let client_w = window.bounds().size.width.0;
-        let _compact = self.state.chrome.compact_level(client_w);
+        let client_w = f32::from(window.bounds().size.width);
+        let _compact = WindowChrome::compact_level(client_w);
         let zoom = self.state.chrome.content_zoom;
         window.set_rem_size(px(dimension_f32("unit") * zoom));
 
@@ -144,7 +138,6 @@ impl Render for Desktop {
             .text_size(px(font_size()))
             .line_height(px(font_size() * line_height_factor()))
             .font_family(font_sans())
-            .font_features(tnum())
             .on_key_down(cx.listener(|this, ev: &KeyDownEvent, _, cx| {
                 this.handle_key(ev, cx);
             }))
@@ -277,7 +270,6 @@ impl Desktop {
                         div()
                             .flex_1()
                             .overflow_hidden()
-                            .font_features(tnum())
                             .text_color(gpui_rgba(if q.is_empty() { p.ink_3 } else { p.ink }))
                             .child(if q.is_empty() {
                                 SharedString::from(placeholder)
@@ -540,7 +532,6 @@ impl Desktop {
                                 .w(px(size_w))
                                 .text_color(gpui_rgba(p.ink_2))
                                 .font_family(font_mono())
-                                .font_features(tnum())
                                 .child(size),
                         )
                         .on_mouse_down(
@@ -587,7 +578,7 @@ impl Desktop {
                 if !this.state.results_table.scroll_isolate.isolate_vertical {
                     return;
                 }
-                let dy = ev.delta.pixel_delta(px(1.)).y.0;
+                let dy = f32::from(ev.delta.pixel_delta(px(1.)).y);
                 let total = this.state.snapshot.results.len();
                 this.state.results_table.scroll_by(-dy, total);
                 this.state
@@ -685,7 +676,7 @@ impl Desktop {
         on_activate: impl Fn(&mut Desktop, usize) + 'static + Clone,
     ) -> impl IntoElement {
         let mut list = div()
-            .id(format!("{id}-list"))
+            .id(SharedString::from(format!("{id}-list")))
             .flex_1()
             .flex()
             .flex_col()
@@ -1147,7 +1138,7 @@ impl Desktop {
                         .map(|mode| {
                             let label = mode.as_str();
                             div()
-                                .id(("theme-opt", label))
+                                .id(SharedString::from(format!("theme-opt-{label}")))
                                 .h(px(28.))
                                 .px(px(10.))
                                 .rounded(px(radius::CONTROL))

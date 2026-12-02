@@ -1,5 +1,4 @@
-# Manual / branch Windows runner: host tests + Chrome mock screenshot.
-# Optional gozd smoke (best-effort; NTFS privileges often unavailable on GHA).
+# Manual / branch Windows runner: host tests + Chrome mock screenshot + best-effort gozd.
 name: windows-screenshot
 
 on:
@@ -37,15 +36,7 @@ jobs:
 
       - uses: Swatinem/rust-cache@v2
 
-      - name: Test host + ui + headless stub
-        run: |
-          cargo test -p gau-host --all-targets
-          cargo test -p gau-ui --all-targets
-          cargo run -p gau-shell -- --headless --stub
-
-      - name: Build release shell
-        run: cargo build -p gau-shell --release
-
+      # Screenshot first so UI mock artifacts exist even if GPUI compile fails.
       - name: Screenshot Argus mock (Chrome headless)
         shell: pwsh
         run: |
@@ -63,14 +54,24 @@ jobs:
           if (-not $chrome) {
             Write-Host "Chrome not found; installing via winget…"
             winget install --id Google.Chrome -e --accept-source-agreements --accept-package-agreements
+            Start-Sleep -Seconds 5
             $chrome = $chromeCandidates | Where-Object { Test-Path $_ } | Select-Object -First 1
           }
           if (-not $chrome) { throw "Chrome still missing" }
           & $chrome --headless=new --disable-gpu --hide-scrollbars --window-size=1280,900 `
             --screenshot="$png" $uri
           if (-not (Test-Path $png)) { throw "screenshot missing: $png" }
-          Copy-Item $png "$outDir/latest.png" -Force
+          Copy-Item $png "$outDir/ci-windows-mock.png" -Force
           Get-Item $png | Format-List Name, Length, FullName
+
+      - name: Test gau-host (pipe / stub backend)
+        run: cargo test -p gau-host --all-targets
+
+      - name: Test gau-ui + headless shell + release build
+        run: |
+          cargo test -p gau-ui --all-targets
+          cargo run -p gau-shell -- --headless --stub
+          cargo build -p gau-shell --release
 
       - name: Best-effort gozd probe
         if: ${{ github.event_name != 'workflow_dispatch' || inputs.try_gozd }}
@@ -83,7 +84,6 @@ jobs:
           cargo build -p goz-daemon --release
           $gozd = Join-Path $gozDir "target\release\gozd.exe"
           if (-not (Test-Path $gozd)) { throw "gozd.exe missing" }
-          # Named-pipe daemon often needs elevation / NTFS hooks; do not fail the job.
           $proc = Start-Process -FilePath $gozd -PassThru -WindowStyle Hidden
           Start-Sleep -Seconds 3
           Push-Location $env:GITHUB_WORKSPACE
@@ -96,12 +96,12 @@ jobs:
           Get-Content gozd-probe.txt
 
       - name: Upload screenshots + probe log
+        if: always()
         uses: actions/upload-artifact@v4
         with:
           name: windows-argus-screenshots
           path: |
             docs/screenshots/ci-windows-mock.png
-            docs/screenshots/latest.png
             gozd-probe.txt
           if-no-files-found: warn
           retention-days: 14
