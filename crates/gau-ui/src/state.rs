@@ -7,7 +7,8 @@ use gau_host::{config_dir, settings_path, Host, SortColumn, UiSnapshot};
 use crate::a11y::A11yAnnouncer;
 use crate::caption::CaptionLayout;
 use crate::chrome::{
-    activate_path, LeftDock, ResultAction, ResultsView, SearchChrome, BUILTIN_FILTERS,
+    activate_path, find_in_names, LeftDock, ResultAction, ResultsView, SearchChrome,
+    BUILTIN_FILTERS,
 };
 use crate::dialogs::DialogHost;
 use crate::flyout::FlyoutHost;
@@ -419,6 +420,114 @@ impl AppState {
         self.status = format!("view · {:?}", self.search_chrome.results_view);
         self.regions.invalidate(RegionKind::Status, "view");
         self.regions.invalidate(RegionKind::TableBody, "view");
+    }
+
+    pub fn open_find_bar(&mut self) {
+        self.search_chrome.open_find_bar();
+        self.search.focused = false;
+        self.status = "find bar".into();
+        self.regions.invalidate(RegionKind::Page, "find");
+    }
+
+    pub fn close_find_bar(&mut self) {
+        self.search_chrome.close_find_bar();
+        self.regions.invalidate(RegionKind::Page, "find");
+    }
+
+    pub fn find_next(&mut self, forward: bool) {
+        let q = self.search_chrome.find_bar.query.clone();
+        let case = self.search_chrome.find_bar.match_case;
+        let from = self.selected.or(self.results_table.selection.primary);
+        let names: Vec<&str> = self
+            .snapshot
+            .results
+            .iter()
+            .map(|r| r.name.as_str())
+            .collect();
+        match find_in_names(names, &q, case, from, forward) {
+            Some(i) => {
+                self.select_result(Some(i));
+                let total = self.snapshot.results.len().max(1);
+                let row_h = self.results_table.row_height;
+                let view_h = self.results_table.viewport_height.max(row_h);
+                let y = (i as f32 * row_h - view_h * 0.3).max(0.0);
+                self.results_table.scroll_y = y;
+                self.status = format!(
+                    "find · {} of {} · {}",
+                    i + 1,
+                    total,
+                    if forward { "next" } else { "prev" }
+                );
+            }
+            None => {
+                self.status = if q.is_empty() {
+                    "find · empty".into()
+                } else {
+                    format!("find · not found · {q}")
+                };
+            }
+        }
+        self.regions.invalidate(RegionKind::TableBody, "find");
+        self.regions.invalidate(RegionKind::Status, "find");
+    }
+
+    pub fn invert_selection(&mut self) {
+        let n = self.snapshot.results.len();
+        if n == 0 {
+            return;
+        }
+        let selected = self.results_table.selection.indices().len();
+        if selected == n {
+            self.results_table.selection.clear();
+            self.selected = None;
+            self.status = "selection cleared".into();
+        } else {
+            self.select_all_results();
+            self.status = format!("inverted → selected {n}");
+        }
+        self.regions.invalidate(RegionKind::TableBody, "invert");
+    }
+
+    pub fn run_menu_command(&mut self, menu: &str, item: &str) {
+        match (menu, item) {
+            ("Edit", "Find...") | ("Edit", "Find") => self.open_find_bar(),
+            ("Edit", "Select All") => self.select_all_results(),
+            ("Edit", "Invert Selection") => self.invert_selection(),
+            ("View", "Refresh") | ("View", "Refresh...") => {
+                self.resync_search();
+                self.apply_host_tick();
+                self.status = "refresh".into();
+            }
+            ("View", "Preview") => {
+                self.search_chrome.show_preview = !self.search_chrome.show_preview;
+                self.status = format!("preview · {}", self.search_chrome.show_preview);
+            }
+            ("View", "Filter Bar") => {
+                self.search_chrome.show_filter_bar = !self.search_chrome.show_filter_bar;
+            }
+            ("View", "Status Bar") => {
+                self.search_chrome.show_status_bar = !self.search_chrome.show_status_bar;
+            }
+            ("View", "Details") => {
+                self.search_chrome.results_view = ResultsView::Details;
+            }
+            ("View", "Thumbnails") | ("View", "Medium Thumbnails") => {
+                self.search_chrome.results_view = ResultsView::Thumbnails;
+            }
+            ("Search", "Match Case") => self.toggle_match_case(),
+            ("Search", "Match Path") => self.toggle_match_path(),
+            ("History", "Back") => self.history_back(),
+            ("History", "Forward") => self.history_forward(),
+            ("Help", "About goz-gui...") | ("Help", "About") => {
+                self.dialogs
+                    .show(crate::dialogs::DialogRequest::about(self.zh));
+            }
+            _ => {
+                self.status = format!("menu · {menu} · {item}");
+            }
+        }
+        self.search_chrome.menu_open = None;
+        self.regions.invalidate(RegionKind::Page, "menu");
     }
 
     pub fn hover_result_row(&mut self, row: Option<usize>) {

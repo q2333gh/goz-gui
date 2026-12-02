@@ -11,7 +11,7 @@ use gpui::{
 
 use crate::assets::Assets;
 use crate::caption::{CaptionButton, TITLEBAR_HEIGHT};
-use crate::chrome::{LeftDock, ResultAction, ResultsView, MENU_BAR};
+use crate::chrome::{type_label, LeftDock, ResultAction, ResultsView, MENU_BAR};
 use crate::dialogs::{DialogOutcome, DialogRequest};
 use crate::i18n::LocalePref;
 use crate::nav::Page;
@@ -76,11 +76,28 @@ impl Desktop {
                 cx.notify();
                 return;
             }
+            if self.state.search_chrome.find_bar.visible {
+                self.state.close_find_bar();
+                cx.notify();
+                return;
+            }
             if !self.state.search.text.is_empty() {
                 self.state.clear_search();
                 cx.notify();
                 return;
             }
+        }
+
+        if mods.control && key.eq_ignore_ascii_case("f") {
+            self.state.open_find_bar();
+            cx.notify();
+            return;
+        }
+
+        if key.eq_ignore_ascii_case("f3") {
+            self.state.find_next(!mods.shift);
+            cx.notify();
+            return;
         }
 
         if mods.control && key.eq_ignore_ascii_case("comma") {
@@ -126,6 +143,28 @@ impl Desktop {
                 .unwrap_or(220.0);
             self.state.results_table.resize_column("name", cur + delta);
             cx.notify();
+            return;
+        }
+
+        if self.state.search_chrome.find_bar.visible && self.state.search_chrome.find_bar.focused {
+            if key.eq_ignore_ascii_case("enter") {
+                self.state.find_next(!mods.shift);
+                cx.notify();
+                return;
+            }
+            if key.eq_ignore_ascii_case("backspace") {
+                self.state.search_chrome.find_bar.query.pop();
+                cx.notify();
+                return;
+            }
+            if let Some(ch) = ev.keystroke.key_char.as_deref() {
+                for c in ch.chars() {
+                    if !c.is_control() {
+                        self.state.search_chrome.find_bar.query.push(c);
+                    }
+                }
+                cx.notify();
+            }
             return;
         }
 
@@ -190,6 +229,13 @@ impl Render for Desktop {
             .child(self.render_caption(p, cx))
             .child(self.render_menu_bar(p, cx))
             .child(self.render_toolbar(p, cx))
+            .children(
+                self.state
+                    .search_chrome
+                    .find_bar
+                    .visible
+                    .then(|| self.render_find_bar(p, cx)),
+            )
             .child(
                 div()
                     .id("body")
@@ -291,9 +337,39 @@ impl Desktop {
             .child(label)
     }
 
+    fn menu_items(name: &str) -> &'static [&'static str] {
+        match name {
+            "File" => &["New Window", "Export...", "Exit"],
+            "Edit" => &[
+                "Cut",
+                "Copy",
+                "Paste",
+                "Select All",
+                "Invert Selection",
+                "Find...",
+            ],
+            "Search" => &["Match Case", "Match Path", "Advanced Search..."],
+            "View" => &[
+                "Details",
+                "Thumbnails",
+                "Preview",
+                "Filter Bar",
+                "Status Bar",
+                "Refresh",
+            ],
+            "History" => &["Back", "Forward", "Restore Previous Session"],
+            "Bookmarks" => &["Add to Bookmarks...", "Organize Bookmarks..."],
+            "Tools" => &["Options...", "Run History"],
+            "Help" => &["Search Syntax", "About goz-gui..."],
+            "Index" => &["Index Status", "Force Rebuild"],
+            _ => &[],
+        }
+    }
+
     fn render_menu_bar(&self, p: Palette, cx: &mut Context<Self>) -> impl IntoElement {
         let mut bar = div()
             .id("menu-bar")
+            .relative()
             .h(px(22.))
             .w_full()
             .flex()
@@ -306,29 +382,131 @@ impl Desktop {
             .text_size(px(11.));
         for (i, &name) in MENU_BAR.iter().enumerate() {
             let open = self.state.search_chrome.menu_open == Some(name);
-            bar = bar.child(
+            let mut item = div()
+                .id(("menu", i))
+                .relative()
+                .h(px(20.))
+                .px(px(8.))
+                .rounded(px(radius::CONTROL))
+                .flex()
+                .items_center()
+                .bg(gpui_rgba(if open { p.selected } else { p.layer_strong }))
+                .text_color(gpui_rgba(p.ink))
+                .hover(|s| s.bg(gpui_rgba(p.hover)))
+                .child(name)
+                .on_mouse_down(
+                    MouseButton::Left,
+                    cx.listener(move |this, _, _, cx| {
+                        this.state.search_chrome.toggle_menu(name);
+                        this.state.status = format!("menu · {name}");
+                        cx.notify();
+                    }),
+                );
+            if open {
+                let mut drop = div()
+                    .id(("menu-drop", i))
+                    .absolute()
+                    .left(px(0.))
+                    .top(px(22.))
+                    .min_w(px(180.))
+                    .rounded(px(radius::FLYOUT))
+                    .border_1()
+                    .border_color(gpui_rgba(p.stroke_strong))
+                    .bg(gpui_rgba(p.layer_strong))
+                    .py(px(4.))
+                    .z_index(40);
+                for (j, &cmd) in Self::menu_items(name).iter().enumerate() {
+                    let menu_name = name;
+                    drop = drop.child(
+                        div()
+                            .id(("menu-item", i * 32 + j))
+                            .h(px(24.))
+                            .px(px(12.))
+                            .flex()
+                            .items_center()
+                            .hover(|s| s.bg(gpui_rgba(p.hover)))
+                            .child(cmd)
+                            .on_mouse_down(
+                                MouseButton::Left,
+                                cx.listener(move |this, _, _, cx| {
+                                    this.state.run_menu_command(menu_name, cmd);
+                                    cx.notify();
+                                }),
+                            ),
+                    );
+                }
+                item = item.child(drop);
+            }
+            bar = bar.child(item);
+        }
+        bar
+    }
+
+    fn render_find_bar(&self, p: Palette, cx: &mut Context<Self>) -> impl IntoElement {
+        let q = self.state.search_chrome.find_bar.query.clone();
+        let case = self.state.search_chrome.find_bar.match_case;
+        let hi = self.state.search_chrome.find_bar.highlight_all;
+        div()
+            .id("find-bar")
+            .h(px(28.))
+            .w_full()
+            .px(px(8.))
+            .gap(px(6.))
+            .flex()
+            .items_center()
+            .bg(gpui_rgba(p.layer))
+            .border_b_1()
+            .border_color(gpui_rgba(p.stroke))
+            .text_size(px(11.))
+            .child(div().text_color(gpui_rgba(p.ink_2)).child("Find in results"))
+            .child(
                 div()
-                    .id(("menu", i))
-                    .h(px(20.))
+                    .id("find-input")
+                    .flex_1()
+                    .h(px(22.))
                     .px(px(8.))
                     .rounded(px(radius::CONTROL))
+                    .border_1()
+                    .border_color(gpui_rgba(if self.state.search_chrome.find_bar.focused {
+                        p.accent
+                    } else {
+                        p.stroke
+                    }))
+                    .bg(gpui_rgba(p.control))
                     .flex()
                     .items_center()
-                    .bg(gpui_rgba(if open { p.selected } else { p.layer_strong }))
-                    .text_color(gpui_rgba(p.ink))
-                    .hover(|s| s.bg(gpui_rgba(p.hover)))
-                    .child(name)
+                    .child(if q.is_empty() {
+                        SharedString::from("Type to find…")
+                    } else {
+                        SharedString::from(q)
+                    })
                     .on_mouse_down(
                         MouseButton::Left,
-                        cx.listener(move |this, _, _, cx| {
-                            this.state.search_chrome.toggle_menu(name);
-                            this.state.status = format!("menu · {name}");
+                        cx.listener(|this, _, window, cx| {
+                            this.state.search_chrome.find_bar.focused = true;
+                            this.state.search.focused = false;
+                            window.focus(&this.focus);
                             cx.notify();
                         }),
                     ),
-            );
-        }
-        bar
+            )
+            .child(self.tool_btn("find-prev", "▴", false, p, cx, |this, _| {
+                this.state.find_next(false);
+            }))
+            .child(self.tool_btn("find-next", "▾", false, p, cx, |this, _| {
+                this.state.find_next(true);
+            }))
+            .child(self.tool_btn("find-case", "Aa", case, p, cx, |this, _| {
+                this.state.search_chrome.find_bar.match_case =
+                    !this.state.search_chrome.find_bar.match_case;
+            }))
+            .child(self.tool_btn("find-hi", "Highlight", hi, p, cx, |this, _| {
+                this.state.search_chrome.find_bar.highlight_all =
+                    !this.state.search_chrome.find_bar.highlight_all;
+            }))
+            .child(self.tool_btn("find-close", "×", false, p, cx, |this, _| {
+                this.state.close_find_bar();
+            }))
     }
 
     fn tool_btn(
@@ -668,16 +846,22 @@ impl Desktop {
                         .unwrap_or("")
                         .to_string()
                 };
+                let ty = type_label(&row.name, row.is_dir).to_string();
                 let name_w = self
                     .state
                     .results_table
                     .displayed_width("name", std::time::Instant::now())
-                    .unwrap_or(200.0);
+                    .unwrap_or(180.0);
                 let ext_w = self
                     .state
                     .results_table
                     .displayed_width("ext", std::time::Instant::now())
                     .unwrap_or(56.0);
+                let type_w = self
+                    .state
+                    .results_table
+                    .displayed_width("type", std::time::Instant::now())
+                    .unwrap_or(96.0);
                 let size_w = self
                     .state
                     .results_table
@@ -718,6 +902,13 @@ impl Desktop {
                                 .text_color(gpui_rgba(p.ink_2))
                                 .truncate()
                                 .child(ext),
+                        )
+                        .child(
+                            div()
+                                .w(px(type_w))
+                                .text_color(gpui_rgba(p.ink_2))
+                                .truncate()
+                                .child(ty),
                         )
                         .child(
                             div()
@@ -821,12 +1012,17 @@ impl Desktop {
             .state
             .results_table
             .displayed_width("name", std::time::Instant::now())
-            .unwrap_or(200.0);
+            .unwrap_or(180.0);
         let ext_w = self
             .state
             .results_table
             .displayed_width("ext", std::time::Instant::now())
             .unwrap_or(56.0);
+        let type_w = self
+            .state
+            .results_table
+            .displayed_width("type", std::time::Instant::now())
+            .unwrap_or(96.0);
         let size_w = self
             .state
             .results_table
@@ -867,6 +1063,7 @@ impl Desktop {
                     ),
             )
             .child(div().id("h-ext").w(px(ext_w)).child("Extension"))
+            .child(div().id("h-type").w(px(type_w)).child("Type"))
             .child(
                 div()
                     .id("h-path")

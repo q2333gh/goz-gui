@@ -107,6 +107,16 @@ impl ResultAction {
     }
 }
 
+/// 结果内查找栏（Everything Edit → Find / Ctrl+F）。
+#[derive(Debug, Clone, Default)]
+pub struct FindBar {
+    pub visible: bool,
+    pub query: String,
+    pub match_case: bool,
+    pub highlight_all: bool,
+    pub focused: bool,
+}
+
 #[derive(Debug, Clone)]
 pub struct SearchChrome {
     pub match_case: bool,
@@ -121,6 +131,7 @@ pub struct SearchChrome {
     pub show_filter_bar: bool,
     pub show_preview: bool,
     pub show_status_bar: bool,
+    pub find_bar: FindBar,
     pub clipboard: String,
     pub last_action: String,
 }
@@ -140,6 +151,7 @@ impl Default for SearchChrome {
             show_filter_bar: true,
             show_preview: true,
             show_status_bar: true,
+            find_bar: FindBar::default(),
             clipboard: String::new(),
             last_action: String::new(),
         }
@@ -226,6 +238,96 @@ impl SearchChrome {
         self.menu_open = None;
         self.context_row = None;
     }
+
+    pub fn open_find_bar(&mut self) {
+        self.find_bar.visible = true;
+        self.find_bar.focused = true;
+    }
+
+    pub fn close_find_bar(&mut self) {
+        self.find_bar.visible = false;
+        self.find_bar.focused = false;
+        self.find_bar.query.clear();
+    }
+}
+
+/// 在结果名中查找下一处（Everything Find bar）。
+pub fn find_in_names(
+    names: impl IntoIterator<Item = impl AsRef<str>>,
+    query: &str,
+    match_case: bool,
+    from: Option<usize>,
+    forward: bool,
+) -> Option<usize> {
+    let q = query.trim();
+    if q.is_empty() {
+        return None;
+    }
+    let names: Vec<String> = names.into_iter().map(|s| s.as_ref().to_string()).collect();
+    if names.is_empty() {
+        return None;
+    }
+    let n = names.len();
+    let start = from.unwrap_or(if forward { usize::MAX } else { 0 });
+    let matches = |name: &str| -> bool {
+        if match_case {
+            name.contains(q)
+        } else {
+            name.to_ascii_lowercase()
+                .contains(&q.to_ascii_lowercase())
+        }
+    };
+    if forward {
+        let begin = start.wrapping_add(1).min(n);
+        names
+            .iter()
+            .enumerate()
+            .skip(begin)
+            .chain(names.iter().enumerate().take(begin))
+            .find(|(_, name)| matches(name))
+            .map(|(i, _)| i)
+    } else {
+        let begin = start.min(n);
+        names
+            .iter()
+            .enumerate()
+            .take(begin)
+            .rev()
+            .chain(names.iter().enumerate().skip(begin).rev())
+            .find(|(_, name)| matches(name))
+            .map(|(i, _)| i)
+    }
+}
+
+/// 简易 Type 列：按扩展名映射（完整 shell Type 后接）。
+pub fn type_label(name: &str, is_dir: bool) -> &'static str {
+    if is_dir {
+        return "File folder";
+    }
+    let ext = Path::new(name)
+        .extension()
+        .and_then(|s| s.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    match ext.as_str() {
+        "exe" | "msi" | "com" => "Application",
+        "dll" => "Application extension",
+        "rs" => "Rust Source",
+        "toml" => "TOML File",
+        "json" => "JSON File",
+        "md" => "Markdown File",
+        "yml" | "yaml" => "YAML File",
+        "csv" => "CSV File",
+        "png" | "jpg" | "jpeg" | "gif" | "webp" | "bmp" | "svg" => "Image",
+        "mp3" | "wav" | "flac" | "ogg" => "Audio",
+        "mp4" | "mkv" | "avi" | "webm" => "Video",
+        "zip" | "7z" | "rar" | "gz" | "tar" => "Compressed",
+        "txt" | "log" => "Text Document",
+        "html" | "htm" => "HTML Document",
+        "pdf" => "PDF Document",
+        "" => "File",
+        _ => "File",
+    }
 }
 
 /// 打开结果 / 所在路径（Windows 用 explorer；其它平台返回提示串）。
@@ -311,5 +413,25 @@ mod tests {
         let s = format_modified_ms(1_730_000_000_000);
         assert!(s.starts_with("20"));
         assert_eq!(format_modified_ms(0), "");
+    }
+
+    #[test]
+    fn find_wraps_forward() {
+        let names = ["alpha", "theme.json", "beta"];
+        assert_eq!(
+            find_in_names(names, "theme", false, Some(0), true),
+            Some(1)
+        );
+        assert_eq!(
+            find_in_names(names, "a", false, Some(2), true),
+            Some(0)
+        );
+    }
+
+    #[test]
+    fn type_label_basics() {
+        assert_eq!(type_label("x", true), "File folder");
+        assert_eq!(type_label("a.rs", false), "Rust Source");
+        assert_eq!(type_label("a.exe", false), "Application");
     }
 }

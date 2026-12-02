@@ -80,9 +80,10 @@ impl ColumnDef {
 /// 搜索结果默认列。
 pub fn search_columns() -> Vec<ColumnDef> {
     vec![
-        ColumnDef::flex_col("name", "Name", 200.0, 72.0),
-        ColumnDef::fixed("ext", "Extension", 64.0, 48.0),
-        ColumnDef::flex_col("path", "Path", 320.0, 100.0),
+        ColumnDef::flex_col("name", "Name", 180.0, 72.0),
+        ColumnDef::fixed("ext", "Extension", 56.0, 40.0),
+        ColumnDef::fixed("type", "Type", 100.0, 64.0),
+        ColumnDef::flex_col("path", "Path", 280.0, 100.0),
         ColumnDef::fixed("size", "Size", 72.0, 48.0),
         ColumnDef::fixed("modified", "Date Modified", 120.0, 90.0),
     ]
