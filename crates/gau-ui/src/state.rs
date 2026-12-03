@@ -60,6 +60,8 @@ pub struct AppState {
     pub pending_window_op: Option<WindowOp>,
     /// 确认对话框通过后执行的动作。
     pub pending_confirm: Option<PendingConfirm>,
+    /// File → New Window（由 view 菜单回调打开第二窗）。
+    pub pending_new_window: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -72,7 +74,10 @@ pub enum WindowOp {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PendingConfirm {
     DeletePath { path: String, permanent: bool },
+    DeletePaths { paths: Vec<String>, permanent: bool },
     RenamePath { path: String },
+    EditFilter { idx: usize },
+    EditBookmark { idx: usize },
     RemoveFolder { path: String },
     RemoveFilter { idx: usize },
     RemoveBookmark { idx: usize },
@@ -165,6 +170,7 @@ impl AppState {
             last_row_click: None,
             pending_window_op: None,
             pending_confirm: None,
+            pending_new_window: false,
         };
         if !out.search.text.is_empty() {
             let q = out.search.text.clone();
@@ -436,6 +442,37 @@ impl AppState {
 
     /// 单击 / 双击：短间隔同名行 → 打开。
     pub fn click_result_row(&mut self, idx: usize) -> bool {
+        self.click_result_row_mods(idx, false, false)
+    }
+
+    /// Shift = 范围；Ctrl = 切换多选；否则单击/双击打开。
+    pub fn click_result_row_mods(&mut self, idx: usize, shift: bool, ctrl: bool) -> bool {
+        self.search_chrome.context_row = None;
+        self.search_chrome.context_pos = None;
+        if shift {
+            let from = self
+                .selected
+                .or(self.results_table.selection.primary)
+                .unwrap_or(idx);
+            self.results_table.selection.select_range(from, idx);
+            self.selected = Some(idx);
+            self.status = format!(
+                "selected {} rows",
+                self.results_table.selection.indices().len()
+            );
+            self.regions.invalidate(RegionKind::TableBody, "shift-sel");
+            return false;
+        }
+        if ctrl {
+            self.results_table.selection.toggle(idx);
+            self.selected = Some(idx);
+            self.status = format!(
+                "selected {} rows",
+                self.results_table.selection.indices().len()
+            );
+            self.regions.invalidate(RegionKind::TableBody, "ctrl-sel");
+            return false;
+        }
         let now = std::time::Instant::now();
         let dbl = matches!(
             self.last_row_click,
@@ -443,8 +480,6 @@ impl AppState {
         );
         self.last_row_click = Some((idx, now));
         self.select_result(Some(idx));
-        self.search_chrome.context_row = None;
-        self.search_chrome.context_pos = None;
         if dbl {
             self.activate_selected(false);
         }
@@ -452,22 +487,30 @@ impl AppState {
     }
 
     pub fn copy_selection(&mut self, full_path: bool) {
-        let idx = self
-            .selected
-            .or(self.search_chrome.context_row)
-            .or(self.results_table.selection.primary);
-        let Some(i) = idx else {
+        let idxs = self.results_table.selection.indices();
+        let idxs = if idxs.is_empty() {
+            self.selected
+                .or(self.search_chrome.context_row)
+                .into_iter()
+                .collect::<Vec<_>>()
+        } else {
+            idxs
+        };
+        if idxs.is_empty() {
             self.status = "copy · no selection".into();
             return;
-        };
-        let Some(row) = self.snapshot.results.get(i) else {
-            return;
-        };
-        let text = if full_path {
-            row.path.clone()
-        } else {
-            row.name.clone()
-        };
+        }
+        let mut parts = Vec::new();
+        for i in idxs {
+            if let Some(row) = self.snapshot.results.get(i) {
+                parts.push(if full_path {
+                    row.path.clone()
+                } else {
+                    row.name.clone()
+                });
+            }
+        }
+        let text = parts.join("\n");
         self.search_chrome.clipboard = text.clone();
         self.status = copy_text_to_clipboard(&text);
         self.search_chrome.last_action = self.status.clone();
@@ -640,6 +683,79 @@ impl AppState {
         self.search_chrome.context_pos = None;
     }
 
+    fn remove_result_paths(&mut self, paths: &[String]) {
+        let set: std::collections::BTreeSet<&str> = paths.iter().map(String::as_str).collect();
+        self.snapshot
+            .results
+            .retain(|r| !set.contains(r.path.as_str()));
+        self.snapshot.match_count = self.snapshot.results.len() as u64;
+        if let Some(i) = self.selected {
+            if i >= self.snapshot.results.len() {
+                self.selected = self.snapshot.results.len().checked_sub(1);
+            }
+        }
+        self.results_table.selection.clear();
+        if let Some(i) = self.selected {
+            self.results_table.selection.select_single(i);
+        }
+        self.regions.invalidate(RegionKind::TableBody, "delete");
+        self.regions.invalidate(RegionKind::Status, "delete");
+    }
+
+    pub fn toggle_folder_include(&mut self, idx: usize) {
+        if let Some(on) = self.folders.toggle_include(idx) {
+            let _ = self.persist_lists();
+            self.status = format!(
+                "folder · {} · {}",
+                if on { "include" } else { "exclude" },
+                self.folders
+                    .entries
+                    .get(idx)
+                    .map(|e| e.path.as_str())
+                    .unwrap_or("")
+            );
+            self.regions.invalidate(RegionKind::Page, "folders");
+        }
+    }
+
+    pub fn request_edit_filter(&mut self, idx: usize) {
+        let Some(search) = self.filters.entries.get(idx).map(|e| e.search.clone()) else {
+            return;
+        };
+        self.pending_confirm = Some(PendingConfirm::EditFilter { idx });
+        let mut req = DialogRequest::prompt_rename(self.zh, &search);
+        req.title = if self.zh {
+            "编辑筛选".into()
+        } else {
+            "Edit Filter".into()
+        };
+        req.body = if self.zh {
+            "筛选搜索表达式：".into()
+        } else {
+            "Filter search expression:".into()
+        };
+        self.dialogs.show(req);
+    }
+
+    pub fn request_edit_bookmark(&mut self, idx: usize) {
+        let Some(search) = self.bookmarks.entries.get(idx).map(|e| e.search.clone()) else {
+            return;
+        };
+        self.pending_confirm = Some(PendingConfirm::EditBookmark { idx });
+        let mut req = DialogRequest::prompt_rename(self.zh, &search);
+        req.title = if self.zh {
+            "编辑书签".into()
+        } else {
+            "Edit Bookmark".into()
+        };
+        req.body = if self.zh {
+            "书签搜索表达式：".into()
+        } else {
+            "Bookmark search expression:".into()
+        };
+        self.dialogs.show(req);
+    }
+
     pub fn request_rename_selection(&mut self) {
         let idx = self
             .selected
@@ -656,18 +772,36 @@ impl AppState {
     }
 
     pub fn request_delete_selection(&mut self, permanent: bool) {
-        let idx = self
-            .selected
-            .or(self.search_chrome.context_row)
-            .or(self.results_table.selection.primary);
-        let Some(i) = idx else {
+        let mut idxs = self.results_table.selection.indices();
+        if idxs.is_empty() {
+            if let Some(i) = self
+                .selected
+                .or(self.search_chrome.context_row)
+                .or(self.results_table.selection.primary)
+            {
+                idxs.push(i);
+            }
+        }
+        if idxs.is_empty() {
             self.status = "delete · no selection".into();
             return;
-        };
-        let Some(path) = self.snapshot.results.get(i).map(|r| r.path.clone()) else {
+        }
+        let paths: Vec<String> = idxs
+            .iter()
+            .filter_map(|i| self.snapshot.results.get(*i).map(|r| r.path.clone()))
+            .collect();
+        if paths.len() == 1 {
+            self.request_delete_path(paths[0].clone(), permanent);
             return;
-        };
-        self.request_delete_path(path, permanent);
+        }
+        let n = paths.len();
+        self.pending_confirm = Some(PendingConfirm::DeletePaths { paths, permanent });
+        self.dialogs.show(DialogRequest::confirm_delete(
+            self.zh,
+            &format!("{n} items"),
+        ));
+        self.search_chrome.context_row = None;
+        self.search_chrome.context_pos = None;
     }
 
     pub fn finish_dialog(&mut self, outcome: DialogOutcome) {
@@ -692,20 +826,20 @@ impl AppState {
             PendingConfirm::DeletePath { path, permanent } => {
                 self.status = delete_path(&path, permanent);
                 self.search_chrome.last_action = self.status.clone();
-                // 从当前结果快照中摘掉该项，避免仍显示已删行。
-                if let Some(i) = self.snapshot.results.iter().position(|r| r.path == path) {
-                    self.snapshot.results.remove(i);
-                    self.snapshot.match_count = self.snapshot.match_count.saturating_sub(1);
-                    if self.selected == Some(i) {
-                        self.selected = None;
-                    } else if let Some(s) = self.selected {
-                        if s > i {
-                            self.selected = Some(s - 1);
-                        }
+                self.remove_result_paths(&[path]);
+            }
+            PendingConfirm::DeletePaths { paths, permanent } => {
+                let mut ok = 0usize;
+                let mut last = String::new();
+                for path in &paths {
+                    last = delete_path(path, permanent);
+                    if last.starts_with("recycle") || last.starts_with("deleted") {
+                        ok += 1;
                     }
                 }
-                self.regions.invalidate(RegionKind::TableBody, "delete");
-                self.regions.invalidate(RegionKind::Status, "delete");
+                self.status = format!("delete · {ok}/{} · {last}", paths.len());
+                self.search_chrome.last_action = self.status.clone();
+                self.remove_result_paths(&paths);
             }
             PendingConfirm::RenamePath { path } => {
                 let new_name = prompt.unwrap_or_default();
@@ -736,6 +870,26 @@ impl AppState {
                 }
                 self.regions.invalidate(RegionKind::TableBody, "rename");
                 self.regions.invalidate(RegionKind::Status, "rename");
+            }
+            PendingConfirm::EditFilter { idx } => {
+                let search = prompt.unwrap_or_default();
+                if self.filters.update_search(idx, search.trim()) {
+                    let _ = self.persist_lists();
+                    self.status = format!("filter updated · #{idx}");
+                } else {
+                    self.status = "filter edit · missing".into();
+                }
+                self.regions.invalidate(RegionKind::Page, "filters");
+            }
+            PendingConfirm::EditBookmark { idx } => {
+                let search = prompt.unwrap_or_default();
+                if self.bookmarks.update_search(idx, search.trim()) {
+                    let _ = self.persist_lists();
+                    self.status = format!("bookmark updated · #{idx}");
+                } else {
+                    self.status = "bookmark edit · missing".into();
+                }
+                self.regions.invalidate(RegionKind::Page, "bookmarks");
             }
             PendingConfirm::RemoveFolder { path } => {
                 self.folders.remove(&path);
@@ -979,6 +1133,10 @@ impl AppState {
                 self.pending_window_op = Some(WindowOp::Close);
                 self.status = "exit".into();
             }
+            ("File", "New Window") => {
+                self.pending_new_window = true;
+                self.status = "new window".into();
+            }
             ("File", "Open") => self.activate_selected(false),
             ("File", "Open Path") => self.activate_selected(true),
             ("File", "Rename") => self.request_rename_selection(),
@@ -1077,16 +1235,28 @@ impl AppState {
                 let dir = config_dir();
                 if let Ok(text) = std::fs::read_to_string(SearchChrome::session_path(&dir)) {
                     if let Ok(session) = serde_json::from_str::<SessionState>(&text) {
+                        self.search_chrome.match_case = session.match_case;
+                        self.search_chrome.match_path = session.match_path;
+                        self.search_chrome.match_whole_word = session.match_whole_word;
+                        self.search_chrome.match_regex = session.match_regex;
+                        self.search_chrome.match_content = session.match_content;
+                        self.search_chrome.show_filter_bar = session.show_filter_bar;
+                        self.search_chrome.show_preview = session.show_preview;
+                        self.search_chrome.show_status_bar = session.show_status_bar;
+                        self.search_chrome.results_view = match session.results_view.as_str() {
+                            "thumbnails" | "Thumbnails" => ResultsView::Thumbnails,
+                            "list" | "List" => ResultsView::List,
+                            _ => ResultsView::Details,
+                        };
                         if !session.query.is_empty() {
-                            self.search_chrome.match_case = session.match_case;
-                            self.search_chrome.match_path = session.match_path;
-                            self.search_chrome.match_whole_word = session.match_whole_word;
-                            self.search_chrome.match_regex = session.match_regex;
-                            self.search_chrome.match_content = session.match_content;
                             self.submit_query(&session.query);
-                            self.status = "session restored".into();
-                            return;
+                        } else {
+                            self.resync_search();
+                            self.apply_host_tick();
                         }
+                        self.status = "session restored".into();
+                        self.regions.invalidate(RegionKind::Page, "session");
+                        return;
                     }
                 }
                 if let Some(q) = self.search_chrome.history.first().cloned() {
@@ -1104,8 +1274,8 @@ impl AppState {
                 self.flyout.open_menu("history");
             }
             ("Index", "Index Status") => {
-                let body = format!(
-                    "Source: {}\nDetail: {}\nMatches: {}\nQuery: {}\nSort: {}{}",
+                let local = format!(
+                    "UI · source={} · {}\nmatches={} · query={} · sort={}{}",
                     self.snapshot.active_source.as_str(),
                     self.snapshot.source_detail,
                     self.snapshot.match_count,
@@ -1117,6 +1287,13 @@ impl AppState {
                         " ↑"
                     }
                 );
+                let body = match gau_host::pipe::fetch_status() {
+                    Ok(s) => format!(
+                        "{local}\n\ngozd:\n{}",
+                        gau_host::pipe::format_daemon_status(&s)
+                    ),
+                    Err(e) => format!("{local}\n\ngozd status unavailable · {e}"),
+                };
                 self.dialogs.show(DialogRequest::info(
                     if self.zh {
                         "索引状态"
@@ -1371,6 +1548,9 @@ mod tests {
             ..HostConfig::default()
         });
         let mut st = AppState::new(host);
+        // Session restore may leave modes on; pin baselines before toggle.
+        st.search_chrome.match_whole_word = false;
+        st.search_chrome.match_regex = false;
         st.toggle_match_whole_word();
         assert!(st.search_chrome.match_whole_word);
         st.toggle_match_regex();
@@ -1384,6 +1564,31 @@ mod tests {
         assert!(st.dialogs.is_prompt());
         st.finish_dialog(DialogOutcome::Cancelled);
         assert_eq!(st.status, "cancelled");
+    }
+
+    #[test]
+    fn multi_select_new_window_and_folder_toggle() {
+        let host = Host::with_config(HostConfig {
+            data_source: DataSourceKind::Stub,
+            ..HostConfig::default()
+        });
+        let mut st = AppState::new(host);
+        assert!(st.snapshot.results.len() >= 3);
+        st.click_result_row_mods(0, false, false);
+        st.click_result_row_mods(2, true, false);
+        assert!(st.results_table.selection.contains(0));
+        assert!(st.results_table.selection.contains(1));
+        assert!(st.results_table.selection.contains(2));
+        st.click_result_row_mods(1, false, true);
+        assert!(!st.results_table.selection.contains(1));
+        st.run_menu_command("File", "New Window");
+        assert!(st.pending_new_window);
+        st.folders.add(r"C:\tmp-include-test");
+        let idx = st.folders.entries.len() - 1;
+        let before = st.folders.entries[idx].include;
+        st.toggle_folder_include(idx);
+        assert_ne!(st.folders.entries[idx].include, before);
+        st.folders.remove(r"C:\tmp-include-test");
     }
 
     #[test]

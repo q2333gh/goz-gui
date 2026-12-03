@@ -524,7 +524,15 @@ impl Desktop {
 
     fn menu_items(name: &str) -> &'static [&'static str] {
         match name {
-            "File" => &["Open", "Open Path", "Rename", "Delete", "Export...", "Exit"],
+            "File" => &[
+                "New Window",
+                "Open",
+                "Open Path",
+                "Rename",
+                "Delete",
+                "Export...",
+                "Exit",
+            ],
             "Edit" => &[
                 "Copy",
                 "Copy Name",
@@ -622,6 +630,10 @@ impl Desktop {
                                 MouseButton::Left,
                                 cx.listener(move |this, _, _, cx| {
                                     this.state.run_menu_command(menu_name, cmd);
+                                    if this.state.pending_new_window {
+                                        this.state.pending_new_window = false;
+                                        open_secondary_window(this.state.host.clone(), cx);
+                                    }
                                     cx.notify();
                                 }),
                             ),
@@ -1115,8 +1127,12 @@ impl Desktop {
                         )
                         .on_mouse_down(
                             MouseButton::Left,
-                            cx.listener(move |this, _, _, cx| {
-                                this.state.click_result_row(idx);
+                            cx.listener(move |this, ev: &MouseDownEvent, _, cx| {
+                                this.state.click_result_row_mods(
+                                    idx,
+                                    ev.modifiers.shift,
+                                    ev.modifiers.control,
+                                );
                                 cx.notify();
                             }),
                         )
@@ -1280,8 +1296,12 @@ impl Desktop {
                             )
                             .on_mouse_down(
                                 MouseButton::Left,
-                                cx.listener(move |this, _, _, cx| {
-                                    this.state.click_result_row(idx);
+                                cx.listener(move |this, ev: &MouseDownEvent, _, cx| {
+                                    this.state.click_result_row_mods(
+                                        idx,
+                                        ev.modifiers.shift,
+                                        ev.modifiers.control,
+                                    );
                                     cx.notify();
                                 }),
                             )
@@ -1569,8 +1589,12 @@ impl Desktop {
                         )
                         .on_mouse_down(
                             MouseButton::Left,
-                            cx.listener(move |this, _, _, cx| {
-                                this.state.click_result_row(idx);
+                            cx.listener(move |this, ev: &MouseDownEvent, _, cx| {
+                                this.state.click_result_row_mods(
+                                    idx,
+                                    ev.modifiers.shift,
+                                    ev.modifiers.control,
+                                );
                                 cx.notify();
                             }),
                         )
@@ -1808,6 +1832,8 @@ impl Desktop {
         on_activate: impl Fn(&mut Desktop, usize) + 'static + Clone,
         on_add: impl Fn(&mut Desktop) + 'static,
         on_remove: impl Fn(&mut Desktop, usize) + 'static + Clone,
+        on_secondary: impl Fn(&mut Desktop, usize) + 'static + Clone,
+        secondary_glyph: &'static str,
     ) -> impl IntoElement {
         let mut list = div()
             .id(SharedString::from(format!("{id}-list")))
@@ -1828,6 +1854,7 @@ impl Desktop {
             for (i, (primary, secondary)) in rows.into_iter().enumerate() {
                 let activate = on_activate.clone();
                 let remove = on_remove.clone();
+                let secondary_act = on_secondary.clone();
                 list = list.child(
                     div()
                         .id((id, i))
@@ -1857,6 +1884,26 @@ impl Desktop {
                                     MouseButton::Left,
                                     cx.listener(move |this, _, _, cx| {
                                         activate(this, i);
+                                        cx.notify();
+                                    }),
+                                ),
+                        )
+                        .child(
+                            div()
+                                .id(SharedString::from(format!("{id}-sec-{i}")))
+                                .w(px(22.))
+                                .h(px(22.))
+                                .rounded(px(radius::CONTROL))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .text_color(gpui_rgba(p.ink_3))
+                                .hover(|s| s.bg(gpui_rgba(p.hover)).text_color(gpui_rgba(p.ink)))
+                                .child(secondary_glyph)
+                                .on_mouse_down(
+                                    MouseButton::Left,
+                                    cx.listener(move |this, _, _, cx| {
+                                        secondary_act(this, i);
                                         cx.notify();
                                     }),
                                 ),
@@ -1958,6 +2005,8 @@ impl Desktop {
                     this.state.request_remove_folder(path);
                 }
             },
+            |this, idx| this.state.toggle_folder_include(idx),
+            "⇄",
         )
     }
 
@@ -1985,6 +2034,8 @@ impl Desktop {
             },
             |this| this.state.add_filter_from_search(),
             |this, idx| this.state.request_remove_filter(idx),
+            |this, idx| this.state.request_edit_filter(idx),
+            "✎",
         )
     }
 
@@ -2012,6 +2063,8 @@ impl Desktop {
             },
             |this| this.state.add_bookmark_from_context(),
             |this, idx| this.state.request_remove_bookmark(idx),
+            |this, idx| this.state.request_edit_bookmark(idx),
+            "✎",
         )
     }
 
@@ -2621,6 +2674,48 @@ impl Desktop {
     }
 }
 
+fn open_argus_window(host: gau_host::Host, cx: &mut App) -> WindowHandle<Desktop> {
+    let bounds = Bounds::centered(None, gpui::size(px(1100.), px(720.)), cx);
+    cx.open_window(
+        WindowOptions {
+            window_bounds: Some(WindowBounds::Windowed(bounds)),
+            titlebar: Some(gpui::TitlebarOptions {
+                title: Some("goz · Argus UI".into()),
+                appears_transparent: true,
+                traffic_light_position: None,
+            }),
+            ..Default::default()
+        },
+        move |window, cx| {
+            window.set_rem_size(px(dimension_f32("unit")));
+            cx.new(|cx| Desktop::new(host, cx))
+        },
+    )
+    .expect("open window")
+}
+
+fn open_secondary_window(host: gau_host::Host, cx: &mut Context<Desktop>) {
+    let bounds = Bounds::centered(None, gpui::size(px(1100.), px(720.)), cx);
+    let Ok(handle) = cx.open_window(
+        WindowOptions {
+            window_bounds: Some(WindowBounds::Windowed(bounds)),
+            titlebar: Some(gpui::TitlebarOptions {
+                title: Some("goz · Argus UI".into()),
+                appears_transparent: true,
+                traffic_light_position: None,
+            }),
+            ..Default::default()
+        },
+        move |window, cx| {
+            window.set_rem_size(px(dimension_f32("unit")));
+            cx.new(|cx| Desktop::new(host, cx))
+        },
+    ) else {
+        return;
+    };
+    spawn_ticker(handle, cx);
+}
+
 pub fn run_gpui_app(host: gau_host::Host) {
     let _ = (
         rgb(0x0067c0),
@@ -2631,24 +2726,7 @@ pub fn run_gpui_app(host: gau_host::Host) {
     Application::new()
         .with_assets(Assets)
         .run(move |cx: &mut App| {
-            let bounds = Bounds::centered(None, gpui::size(px(1100.), px(720.)), cx);
-            let handle = cx
-                .open_window(
-                    WindowOptions {
-                        window_bounds: Some(WindowBounds::Windowed(bounds)),
-                        titlebar: Some(gpui::TitlebarOptions {
-                            title: Some("goz · Argus UI".into()),
-                            appears_transparent: true,
-                            traffic_light_position: None,
-                        }),
-                        ..Default::default()
-                    },
-                    move |window, cx| {
-                        window.set_rem_size(px(dimension_f32("unit")));
-                        cx.new(|cx| Desktop::new(host.clone(), cx))
-                    },
-                )
-                .expect("open window");
+            let handle = open_argus_window(host, cx);
             spawn_ticker(handle, cx);
         });
 }

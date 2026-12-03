@@ -89,6 +89,12 @@ impl FoldersList {
     pub fn remove(&mut self, path: &str) {
         self.entries.retain(|e| e.path != path);
     }
+
+    pub fn toggle_include(&mut self, idx: usize) -> Option<bool> {
+        let e = self.entries.get_mut(idx)?;
+        e.include = !e.include;
+        Some(e.include)
+    }
 }
 
 #[cfg(test)]

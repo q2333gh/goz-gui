@@ -6,8 +6,8 @@
 //! while still exposing OS-agnostic mapping helpers for tests.
 
 use goz_core::proto::{
-    decode_response_frame, encode_request, QueryRequest, QueryResults, Request, Response,
-    ResultItem,
+    decode_response_frame, encode_request, DaemonStatus, QueryRequest, QueryResults, Request,
+    Response, ResultItem,
 };
 use goz_core::types::SortSpec;
 
@@ -146,6 +146,56 @@ pub fn search_with_options(query: &str, match_case: bool) -> Result<Vec<ResultRo
         let _ = (query, match_case);
         Err("gozd named pipe is Windows-only".into())
     }
+}
+
+/// Ask gozd for per-volume index status.
+pub fn fetch_status() -> Result<DaemonStatus, String> {
+    #[cfg(windows)]
+    {
+        let mut pipe = PipeConn::open()?;
+        let _ = pipe.hello()?;
+        pipe.send(&Request::Status)?;
+        match pipe.next_response()? {
+            Response::Status(s) => Ok(s),
+            Response::Error { message, .. } => Err(format!("gozd status refused: {message}")),
+            other => Err(format!("unexpected gozd status reply: {other:?}")),
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        Err("gozd named pipe is Windows-only".into())
+    }
+}
+
+/// Format [`DaemonStatus`] for the Index Status dialog.
+pub fn format_daemon_status(s: &DaemonStatus) -> String {
+    let mut lines = Vec::new();
+    lines.push(format!(
+        "volumes: {} · incomplete={}",
+        s.volumes.len(),
+        s.volumes_incomplete
+    ));
+    if s.process_working_set > 0 || s.process_private_bytes > 0 {
+        lines.push(format!(
+            "memory · working_set={} · private={}",
+            s.process_working_set, s.process_private_bytes
+        ));
+    }
+    for v in &s.volumes {
+        let mounts = if v.mounts.is_empty() {
+            "(no mount)".into()
+        } else {
+            v.mounts.join(", ")
+        };
+        lines.push(format!(
+            "{mounts} · {} · entries={} · gen={} · meta_pending={}",
+            v.phase, v.entries, v.generation, v.metadata_pending
+        ));
+    }
+    if lines.len() == 1 {
+        lines.push("(no volumes)".into());
+    }
+    lines.join("\n")
 }
 
 #[cfg(windows)]

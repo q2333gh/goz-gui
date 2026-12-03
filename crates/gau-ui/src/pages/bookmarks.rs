@@ -77,6 +77,15 @@ impl BookmarksList {
             self.entries.remove(idx);
         }
     }
+
+    pub fn update_search(&mut self, idx: usize, search: impl Into<String>) -> bool {
+        if let Some(e) = self.entries.get_mut(idx) {
+            e.search = search.into();
+            true
+        } else {
+            false
+        }
+    }
 }
 
 #[cfg(test)]

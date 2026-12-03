@@ -78,6 +78,15 @@ impl FiltersList {
         }
     }
 
+    pub fn update_search(&mut self, idx: usize, search: impl Into<String>) -> bool {
+        if let Some(e) = self.entries.get_mut(idx) {
+            e.search = search.into();
+            true
+        } else {
+            false
+        }
+    }
+
     pub fn apply_search(&self, idx: usize) -> Option<&str> {
         self.entries.get(idx).map(|e| e.search.as_str())
     }

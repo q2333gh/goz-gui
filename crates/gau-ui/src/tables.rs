@@ -266,6 +266,19 @@ impl SelectionModel {
         self.range_end = None;
     }
 
+    pub fn toggle(&mut self, index: usize) {
+        if self.multi.contains(&index) {
+            self.multi.remove(&index);
+            if self.primary == Some(index) {
+                self.primary = self.multi.iter().next().copied();
+            }
+        } else {
+            self.multi.insert(index);
+            self.primary = Some(index);
+        }
+        self.range_end = None;
+    }
+
     pub fn contains(&self, index: usize) -> bool {
         if !self.multi.is_empty() {
             return self.multi.contains(&index);
