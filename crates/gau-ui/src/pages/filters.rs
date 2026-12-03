@@ -72,6 +72,12 @@ impl FiltersList {
         });
     }
 
+    pub fn remove_at(&mut self, idx: usize) {
+        if idx < self.entries.len() {
+            self.entries.remove(idx);
+        }
+    }
+
     pub fn apply_search(&self, idx: usize) -> Option<&str> {
         self.entries.get(idx).map(|e| e.search.as_str())
     }

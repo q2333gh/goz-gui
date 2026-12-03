@@ -83,6 +83,7 @@ pub enum ResultAction {
     CopyName,
     CopyFullPath,
     Properties,
+    Delete,
 }
 
 impl ResultAction {
@@ -93,6 +94,7 @@ impl ResultAction {
             Self::CopyName => "Copy Name",
             Self::CopyFullPath => "Copy Full Path",
             Self::Properties => "Properties",
+            Self::Delete => "Delete",
         }
     }
 
@@ -103,6 +105,7 @@ impl ResultAction {
             Self::CopyName,
             Self::CopyFullPath,
             Self::Properties,
+            Self::Delete,
         ]
     }
 }
@@ -134,6 +137,8 @@ pub struct SearchChrome {
     pub find_bar: FindBar,
     pub clipboard: String,
     pub last_action: String,
+    /// 右键菜单窗口坐标（像素）。
+    pub context_pos: Option<(f32, f32)>,
 }
 
 impl Default for SearchChrome {
@@ -154,6 +159,7 @@ impl Default for SearchChrome {
             find_bar: FindBar::default(),
             clipboard: String::new(),
             last_action: String::new(),
+            context_pos: None,
         }
     }
 }
@@ -237,6 +243,12 @@ impl SearchChrome {
     pub fn close_menus(&mut self) {
         self.menu_open = None;
         self.context_row = None;
+        self.context_pos = None;
+    }
+
+    pub fn open_context_at(&mut self, row: usize, x: f32, y: f32) {
+        self.context_row = Some(row);
+        self.context_pos = Some((x, y));
     }
 
     pub fn open_find_bar(&mut self) {
@@ -356,6 +368,11 @@ pub fn copy_text_to_clipboard(text: &str) -> String {
     }
 }
 
+#[cfg(windows)]
+fn ps_single_quote(s: &str) -> String {
+    s.replace('\'', "''")
+}
+
 /// 打开结果 / 所在路径。
 /// - `open_containing`：资源管理器选中该文件
 /// - 否则：目录用 explorer，文件用 `cmd /C start` 按关联打开
@@ -368,13 +385,14 @@ pub fn activate_path(path: &str, open_containing: bool) -> String {
         const CREATE_NO_WINDOW: u32 = 0x0800_0000;
         if open_containing {
             let mut cmd = Command::new("explorer");
-            if let Some(parent) = p.parent() {
-                cmd.arg(format!("/select,{}", p.display()));
-                let _ = cmd.creation_flags(CREATE_NO_WINDOW).spawn();
-                return format!("open-path · {}", parent.display());
-            }
-            let _ = cmd.arg(path).creation_flags(CREATE_NO_WINDOW).spawn();
-            return format!("open-path · {path}");
+            // explorer 要求 `/select,"C:\path with spaces\file"` 为单一参数。
+            cmd.arg(format!("/select,\"{}\"", p.display()));
+            let _ = cmd.creation_flags(CREATE_NO_WINDOW).spawn();
+            let parent = p
+                .parent()
+                .map(|x| x.display().to_string())
+                .unwrap_or_else(|| path.to_string());
+            return format!("open-path · {parent}");
         }
         let is_dir = p.is_dir() || path.ends_with('\\') || path.ends_with('/');
         if is_dir {
@@ -396,6 +414,89 @@ pub fn activate_path(path: &str, open_containing: bool) -> String {
     {
         let _ = (p, open_containing);
         format!("open-hint · {path}")
+    }
+}
+
+/// 打开 Windows 外壳“属性”对话框（Shell.Application InvokeVerb）。
+pub fn show_shell_properties(path: &str) -> String {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        use std::process::Command;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        let p = Path::new(path);
+        let parent = p
+            .parent()
+            .map(|x| x.display().to_string())
+            .unwrap_or_default();
+        let name = p
+            .file_name()
+            .and_then(|s| s.to_str())
+            .unwrap_or(path)
+            .to_string();
+        if parent.is_empty() {
+            return format!("properties · missing parent · {path}");
+        }
+        let script = format!(
+            "$s=New-Object -ComObject Shell.Application; $f=$s.NameSpace('{}'); if($null -ne $f){{ $i=$f.ParseName('{}'); if($null -ne $i){{ $i.InvokeVerb('Properties') }} }}",
+            ps_single_quote(&parent),
+            ps_single_quote(&name)
+        );
+        match Command::new("powershell")
+            .args(["-NoProfile", "-WindowStyle", "Hidden", "-Command", &script])
+            .creation_flags(CREATE_NO_WINDOW)
+            .spawn()
+        {
+            Ok(_) => format!("properties · {path}"),
+            Err(e) => format!("properties error · {e}"),
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        format!("properties-hint · {path}")
+    }
+}
+
+/// 删除路径：`permanent=false` 进回收站，否则永久删除。
+pub fn delete_path(path: &str, permanent: bool) -> String {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        use std::process::Command;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        let p = Path::new(path);
+        let lit = ps_single_quote(path);
+        let script = if permanent {
+            format!("Remove-Item -LiteralPath '{lit}' -Force -Recurse -ErrorAction Stop")
+        } else if p.is_dir() {
+            format!(
+                "Add-Type -AssemblyName Microsoft.VisualBasic; [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteDirectory('{lit}','OnlyErrorDialogs','SendToRecycleBin')"
+            )
+        } else {
+            format!(
+                "Add-Type -AssemblyName Microsoft.VisualBasic; [Microsoft.VisualBasic.FileIO.FileSystem]::DeleteFile('{lit}','OnlyErrorDialogs','SendToRecycleBin')"
+            )
+        };
+        match Command::new("powershell")
+            .args(["-NoProfile", "-WindowStyle", "Hidden", "-Command", &script])
+            .creation_flags(CREATE_NO_WINDOW)
+            .status()
+        {
+            Ok(st) if st.success() => {
+                if permanent {
+                    format!("deleted · {path}")
+                } else {
+                    format!("recycle · {path}")
+                }
+            }
+            Ok(st) => format!("delete failed · exit {} · {path}", st.code().unwrap_or(-1)),
+            Err(e) => format!("delete error · {e}"),
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = permanent;
+        format!("delete-hint · {path}")
     }
 }
 
@@ -488,5 +589,13 @@ mod tests {
         assert_eq!(type_label("x", true), "File folder");
         assert_eq!(type_label("a.rs", false), "Rust Source");
         assert_eq!(type_label("a.exe", false), "Application");
+    }
+
+    #[test]
+    fn result_actions_include_delete_and_props() {
+        assert!(ResultAction::all().contains(&ResultAction::Delete));
+        assert!(ResultAction::all().contains(&ResultAction::Properties));
+        assert!(show_shell_properties(r"C:\tmp\a.txt").contains("properties"));
+        assert!(delete_path(r"C:\tmp\nope.txt", true).contains("delete"));
     }
 }

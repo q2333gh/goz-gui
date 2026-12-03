@@ -5,8 +5,9 @@ use std::path::Path;
 use gau_host::{format_modified_ms, format_size, DataSourceKind, SortColumn, UI_TICK};
 use gpui::{
     div, prelude::*, px, rgb, svg, App, Application, Bounds, Context, FocusHandle, FontWeight,
-    InteractiveElement, IntoElement, KeyDownEvent, MouseButton, ParentElement, ScrollWheelEvent,
-    SharedString, Styled, Timer, Window, WindowBounds, WindowHandle, WindowOptions,
+    InteractiveElement, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, ParentElement,
+    ScrollWheelEvent, SharedString, Styled, Timer, Window, WindowBounds, WindowHandle,
+    WindowOptions,
 };
 
 use crate::assets::Assets;
@@ -66,12 +67,12 @@ impl Desktop {
         // 对话框打开时吞掉其它快捷键，避免误开结果。
         if self.state.dialogs.is_open() {
             if key.eq_ignore_ascii_case("escape") {
-                self.state.dialogs.close(DialogOutcome::Cancelled);
+                self.state.finish_dialog(DialogOutcome::Cancelled);
                 cx.notify();
                 return;
             }
             if key.eq_ignore_ascii_case("enter") {
-                self.state.dialogs.close(DialogOutcome::Confirmed);
+                self.state.finish_dialog(DialogOutcome::Confirmed);
                 cx.notify();
                 return;
             }
@@ -134,6 +135,12 @@ impl Desktop {
 
         if mods.control && key.eq_ignore_ascii_case("c") {
             self.state.copy_selection(!mods.shift);
+            cx.notify();
+            return;
+        }
+
+        if key.eq_ignore_ascii_case("delete") {
+            self.state.request_delete_selection(mods.shift);
             cx.notify();
             return;
         }
@@ -453,10 +460,11 @@ impl Desktop {
 
     fn menu_items(name: &str) -> &'static [&'static str] {
         match name {
-            "File" => &["New Window", "Export...", "Exit"],
+            "File" => &["Open", "Open Path", "Delete", "Export...", "Exit"],
             "Edit" => &[
                 "Cut",
                 "Copy",
+                "Copy Name",
                 "Paste",
                 "Select All",
                 "Invert Selection",
@@ -620,6 +628,9 @@ impl Desktop {
             .child(self.tool_btn("find-hi", "Highlight", hi, p, cx, |this, _| {
                 this.state.search_chrome.find_bar.highlight_all =
                     !this.state.search_chrome.find_bar.highlight_all;
+                this.state
+                    .regions
+                    .invalidate(RegionKind::TableBody, "find-hi");
             }))
             .child(self.tool_btn("find-close", "×", false, p, cx, |this, _| {
                 this.state.close_find_bar();
@@ -1031,9 +1042,13 @@ impl Desktop {
                             )
                             .on_mouse_down(
                                 MouseButton::Right,
-                                cx.listener(move |this, _, _, cx| {
+                                cx.listener(move |this, ev: &MouseDownEvent, _, cx| {
                                     this.state.select_result(Some(idx));
-                                    this.state.search_chrome.context_row = Some(idx);
+                                    this.state.search_chrome.open_context_at(
+                                        idx,
+                                        f32::from(ev.position.x),
+                                        f32::from(ev.position.y),
+                                    );
                                     cx.notify();
                                 }),
                             ),
@@ -1264,9 +1279,13 @@ impl Desktop {
                         )
                         .on_mouse_down(
                             MouseButton::Right,
-                            cx.listener(move |this, _, _, cx| {
+                            cx.listener(move |this, ev: &MouseDownEvent, _, cx| {
                                 this.state.select_result(Some(idx));
-                                this.state.search_chrome.context_row = Some(idx);
+                                this.state.search_chrome.open_context_at(
+                                    idx,
+                                    f32::from(ev.position.x),
+                                    f32::from(ev.position.y),
+                                );
                                 cx.notify();
                             }),
                         )
@@ -1436,6 +1455,8 @@ impl Desktop {
         p: Palette,
         cx: &mut Context<Self>,
         on_activate: impl Fn(&mut Desktop, usize) + 'static + Clone,
+        on_add: impl Fn(&mut Desktop) + 'static,
+        on_remove: impl Fn(&mut Desktop, usize) + 'static + Clone,
     ) -> impl IntoElement {
         let mut list = div()
             .id(SharedString::from(format!("{id}-list")))
@@ -1443,39 +1464,71 @@ impl Desktop {
             .flex()
             .flex_col()
             .gap(px(2.))
-            .p(px(16.));
+            .px(px(8.))
+            .pb(px(8.));
         if rows.is_empty() {
             list = list.child(
                 div()
+                    .px(px(8.))
                     .text_color(gpui_rgba(p.ink_3))
                     .child(empty.to_string()),
             );
         } else {
             for (i, (primary, secondary)) in rows.into_iter().enumerate() {
                 let activate = on_activate.clone();
+                let remove = on_remove.clone();
                 list = list.child(
                     div()
                         .id((id, i))
                         .h(px(40.))
-                        .px(px(12.))
+                        .px(px(8.))
                         .rounded(px(radius::CARD))
                         .flex()
-                        .flex_col()
-                        .justify_center()
+                        .items_center()
+                        .gap(px(4.))
                         .hover(|s| s.bg(gpui_rgba(p.hover)))
-                        .child(div().child(primary))
                         .child(
                             div()
-                                .text_size(px(11.))
-                                .text_color(gpui_rgba(p.ink_3))
-                                .child(secondary),
+                                .flex_1()
+                                .min_w(px(0.))
+                                .flex()
+                                .flex_col()
+                                .justify_center()
+                                .child(div().truncate().child(primary))
+                                .child(
+                                    div()
+                                        .text_size(px(11.))
+                                        .text_color(gpui_rgba(p.ink_3))
+                                        .truncate()
+                                        .child(secondary),
+                                )
+                                .on_mouse_down(
+                                    MouseButton::Left,
+                                    cx.listener(move |this, _, _, cx| {
+                                        activate(this, i);
+                                        cx.notify();
+                                    }),
+                                ),
                         )
-                        .on_mouse_down(
-                            MouseButton::Left,
-                            cx.listener(move |this, _, _, cx| {
-                                activate(this, i);
-                                cx.notify();
-                            }),
+                        .child(
+                            div()
+                                .id(SharedString::from(format!("{id}-del-{i}")))
+                                .w(px(22.))
+                                .h(px(22.))
+                                .rounded(px(radius::CONTROL))
+                                .flex()
+                                .items_center()
+                                .justify_center()
+                                .text_color(gpui_rgba(p.ink_3))
+                                .hover(|s| s.bg(gpui_rgba(p.hover)).text_color(gpui_rgba(p.ink)))
+                                .child("×")
+                                .on_mouse_down(
+                                    MouseButton::Left,
+                                    cx.listener(move |this, _, _, cx| {
+                                        remove(this, i);
+                                        cx.notify();
+                                    }),
+                                ),
                         ),
                 );
             }
@@ -1487,11 +1540,30 @@ impl Desktop {
             .flex_col()
             .child(
                 div()
-                    .px(px(24.))
-                    .pt(px(20.))
-                    .text_size(px(20.))
-                    .font_weight(FontWeight::SEMIBOLD)
-                    .child(title.to_string()),
+                    .px(px(12.))
+                    .pt(px(12.))
+                    .pb(px(6.))
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .child(
+                        div()
+                            .text_size(px(14.))
+                            .font_weight(FontWeight::SEMIBOLD)
+                            .child(title.to_string()),
+                    )
+                    .child(self.tool_btn(
+                        match id {
+                            "folders" => "folders-add",
+                            "filters" => "filters-add",
+                            _ => "bookmarks-add",
+                        },
+                        "+",
+                        false,
+                        p,
+                        cx,
+                        move |this, _| on_add(this),
+                    )),
             )
             .child(list)
     }
@@ -1529,6 +1601,12 @@ impl Desktop {
                 this.state.navigate(Page::Search);
                 this.state.status = format!("folder scope · {path}");
             },
+            |this| this.state.add_folder_from_context(),
+            |this, idx| {
+                if let Some(path) = this.state.folders.entries.get(idx).map(|e| e.path.clone()) {
+                    this.state.request_remove_folder(path);
+                }
+            },
         )
     }
 
@@ -1554,6 +1632,8 @@ impl Desktop {
                     this.state.navigate(Page::Search);
                 }
             },
+            |this| this.state.add_filter_from_search(),
+            |this, idx| this.state.request_remove_filter(idx),
         )
     }
 
@@ -1579,6 +1659,8 @@ impl Desktop {
                     this.state.navigate(Page::Search);
                 }
             },
+            |this| this.state.add_bookmark_from_context(),
+            |this, idx| this.state.request_remove_bookmark(idx),
         )
     }
 
@@ -1835,7 +1917,7 @@ impl Desktop {
                     .on_mouse_down(
                         MouseButton::Left,
                         cx.listener(|this, _, _, cx| {
-                            this.state.search_chrome.results_view = ResultsView::Details;
+                            this.state.set_results_view(ResultsView::Details);
                             cx.notify();
                         }),
                     ),
@@ -1850,7 +1932,7 @@ impl Desktop {
                     .on_mouse_down(
                         MouseButton::Left,
                         cx.listener(|this, _, _, cx| {
-                            this.state.search_chrome.results_view = ResultsView::Thumbnails;
+                            this.state.set_results_view(ResultsView::Thumbnails);
                             cx.notify();
                         }),
                     ),
@@ -1859,11 +1941,16 @@ impl Desktop {
 
     fn render_context_menu(&self, p: Palette, cx: &mut Context<Self>) -> Option<impl IntoElement> {
         let _ = self.state.search_chrome.context_row?;
+        let (x, y) = self
+            .state
+            .search_chrome
+            .context_pos
+            .unwrap_or((240.0, 160.0));
         let mut menu = div()
             .id("context-menu")
             .absolute()
-            .left(px(240.))
-            .top(px(160.))
+            .left(px(x.min(900.0)))
+            .top(px(y.min(640.0)))
             .min_w(px(180.))
             .rounded(px(radius::FLYOUT))
             .border_1()
@@ -1981,7 +2068,7 @@ impl Desktop {
                                         .on_mouse_down(
                                             MouseButton::Left,
                                             cx.listener(|this, _, _, cx| {
-                                                this.state.dialogs.close(DialogOutcome::Cancelled);
+                                                this.state.finish_dialog(DialogOutcome::Cancelled);
                                                 cx.notify();
                                             }),
                                         )
@@ -1999,7 +2086,7 @@ impl Desktop {
                                         .on_mouse_down(
                                             MouseButton::Left,
                                             cx.listener(|this, _, _, cx| {
-                                                this.state.dialogs.close(DialogOutcome::Confirmed);
+                                                this.state.finish_dialog(DialogOutcome::Confirmed);
                                                 cx.notify();
                                             }),
                                         ),
