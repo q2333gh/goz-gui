@@ -225,31 +225,51 @@ impl CellValues {
     }
 }
 
-/// 选择模型：单选 + 可选范围（anchor..focus）。
+/// 选择模型：单选 / 连续范围 / 离散多选（Invert 后）。
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct SelectionModel {
     pub primary: Option<usize>,
-    /// 范围终点；`None` 表示仅单选。
+    /// 范围终点；`None` 表示仅单选（或由 `multi` 接管）。
     pub range_end: Option<usize>,
+    /// 离散多选集合；非空时 `contains`/`indices` 以它为准。
+    pub multi: std::collections::BTreeSet<usize>,
 }
 
 impl SelectionModel {
     pub fn clear(&mut self) {
         self.primary = None;
         self.range_end = None;
+        self.multi.clear();
     }
 
     pub fn select_single(&mut self, index: usize) {
         self.primary = Some(index);
         self.range_end = None;
+        self.multi.clear();
+        self.multi.insert(index);
     }
 
     pub fn select_range(&mut self, from: usize, to: usize) {
         self.primary = Some(from);
         self.range_end = Some(to);
+        self.multi.clear();
+        let lo = from.min(to);
+        let hi = from.max(to);
+        self.multi.extend(lo..=hi);
+    }
+
+    pub fn set_multi(&mut self, indices: impl IntoIterator<Item = usize>, primary: Option<usize>) {
+        self.multi = indices.into_iter().collect();
+        self.primary = primary
+            .filter(|i| self.multi.contains(i))
+            .or_else(|| self.multi.iter().next().copied());
+        self.range_end = None;
     }
 
     pub fn contains(&self, index: usize) -> bool {
+        if !self.multi.is_empty() {
+            return self.multi.contains(&index);
+        }
         match (self.primary, self.range_end) {
             (Some(a), Some(b)) => {
                 let lo = a.min(b);
@@ -262,6 +282,9 @@ impl SelectionModel {
     }
 
     pub fn indices(&self) -> Vec<usize> {
+        if !self.multi.is_empty() {
+            return self.multi.iter().copied().collect();
+        }
         match (self.primary, self.range_end) {
             (Some(a), Some(b)) => {
                 let lo = a.min(b);

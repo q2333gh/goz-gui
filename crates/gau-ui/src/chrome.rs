@@ -387,27 +387,36 @@ pub fn activate_path(path: &str, open_containing: bool) -> String {
             let mut cmd = Command::new("explorer");
             // explorer 要求 `/select,"C:\path with spaces\file"` 为单一参数。
             cmd.arg(format!("/select,\"{}\"", p.display()));
-            let _ = cmd.creation_flags(CREATE_NO_WINDOW).spawn();
             let parent = p
                 .parent()
                 .map(|x| x.display().to_string())
                 .unwrap_or_else(|| path.to_string());
-            return format!("open-path · {parent}");
+            return match cmd.creation_flags(CREATE_NO_WINDOW).spawn() {
+                Ok(_) => format!("open-path · {parent}"),
+                Err(e) => format!("open-path error · {e}"),
+            };
         }
         let is_dir = p.is_dir() || path.ends_with('\\') || path.ends_with('/');
         if is_dir {
-            let _ = Command::new("explorer")
+            match Command::new("explorer")
                 .arg(path)
                 .creation_flags(CREATE_NO_WINDOW)
-                .spawn();
-            format!("open-folder · {path}")
+                .spawn()
+            {
+                Ok(_) => format!("open-folder · {path}"),
+                Err(e) => format!("open-folder error · {e}"),
+            }
         } else {
-            // Shell association open (not explorer-select).
-            let _ = Command::new("cmd")
-                .args(["/C", "start", "", path])
+            // `start` 需要：start "" "path with spaces"
+            let quoted = format!("\"{path}\"");
+            match Command::new("cmd")
+                .args(["/C", "start", "", &quoted])
                 .creation_flags(CREATE_NO_WINDOW)
-                .spawn();
-            format!("open · {path}")
+                .spawn()
+            {
+                Ok(_) => format!("open · {path}"),
+                Err(e) => format!("open error · {e}"),
+            }
         }
     }
     #[cfg(not(windows))]

@@ -60,6 +60,16 @@ impl DialogRequest {
             }
         }
     }
+
+    pub fn info(title: impl Into<String>, body: impl Into<String>, zh: bool) -> Self {
+        Self {
+            kind: DialogKind::About,
+            title: title.into(),
+            body: body.into(),
+            confirm_label: if zh { "关闭".into() } else { "Close".into() },
+            cancel_label: String::new(),
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -785,15 +785,20 @@ impl AppState {
         if n == 0 {
             return;
         }
-        // 当前选择模型仅支持单选/连续范围：有选中则清空，否则全选。
-        let selected = self.results_table.selection.indices().len();
-        if selected > 0 {
+        let selected: std::collections::BTreeSet<usize> =
+            self.results_table.selection.indices().into_iter().collect();
+        let inverted: Vec<usize> = (0..n).filter(|i| !selected.contains(i)).collect();
+        if inverted.is_empty() {
             self.results_table.selection.clear();
             self.selected = None;
             self.status = "selection cleared".into();
         } else {
-            self.select_all_results();
-            self.status = format!("selected {n}");
+            let primary = inverted.first().copied();
+            self.results_table
+                .selection
+                .set_multi(inverted.iter().copied(), primary);
+            self.selected = primary;
+            self.status = format!("inverted · {} selected", inverted.len());
         }
         self.regions.invalidate(RegionKind::TableBody, "invert");
     }
@@ -828,18 +833,15 @@ impl AppState {
                     Err(e) => self.status = format!("export failed · {e}"),
                 }
             }
-            ("File", "New Window") => {
-                self.status = "new window · not available in single-instance build".into();
-            }
             ("Edit", "Find...") | ("Edit", "Find") => self.open_find_bar(),
             ("Edit", "Select All") => self.select_all_results(),
             ("Edit", "Invert Selection") => self.invert_selection(),
-            ("Edit", "Copy") | ("Edit", "Cut") => self.copy_selection(true),
+            ("Edit", "Copy") => self.copy_selection(true),
             ("Edit", "Copy Full Path Name") | ("Edit", "Copy Path") => self.copy_selection(true),
             ("Edit", "Copy Name") => self.copy_selection(false),
             ("Edit", "Paste") => {
                 self.status = if self.search_chrome.clipboard.is_empty() {
-                    "paste · clipboard empty".into()
+                    "paste into search · clipboard empty".into()
                 } else {
                     let clip = self.search_chrome.clipboard.clone();
                     for ch in clip.chars() {
@@ -848,7 +850,7 @@ impl AppState {
                         }
                     }
                     self.apply_host_tick();
-                    format!("paste · {clip}")
+                    format!("paste into search · {clip}")
                 };
             }
             ("View", "Refresh") | ("View", "Refresh...") => {
@@ -879,7 +881,19 @@ impl AppState {
             ("Search", "Match Path") => self.toggle_match_path(),
             ("Search", "Advanced Search...") => {
                 self.search.focused = true;
-                self.status = "advanced · type Everything syntax in search box".into();
+                self.dialogs.show(DialogRequest::info(
+                    if self.zh {
+                        "高级搜索"
+                    } else {
+                        "Advanced Search"
+                    },
+                    if self.zh {
+                        "在搜索框输入 Everything 语法：\n· 空格 = AND\n· | = OR\n· ! = NOT\n· ext:rs  size:>1mb\n· path:C:\\code  folder:\n· 工具栏 Path / Aa 切换匹配模式"
+                    } else {
+                        "Type Everything syntax in the search box:\n· space = AND\n· | = OR\n· ! = NOT\n· ext:rs  size:>1mb\n· path:C:\\code  folder:\n· Toolbar Path / Aa toggle match modes"
+                    },
+                    self.zh,
+                ));
             }
             ("History", "Back") => self.history_back(),
             ("History", "Forward") => self.history_forward(),
@@ -899,20 +913,60 @@ impl AppState {
                 self.flyout.open_menu("history");
             }
             ("Index", "Index Status") => {
-                self.status = format!(
-                    "index · {} · {}",
+                let body = format!(
+                    "Source: {}\nDetail: {}\nMatches: {}\nQuery: {}\nSort: {}{}",
                     self.snapshot.active_source.as_str(),
-                    self.snapshot.source_detail
+                    self.snapshot.source_detail,
+                    self.snapshot.match_count,
+                    self.snapshot.query,
+                    self.snapshot.sort.as_str(),
+                    if self.snapshot.sort_desc {
+                        " ↓"
+                    } else {
+                        " ↑"
+                    }
                 );
+                self.dialogs.show(DialogRequest::info(
+                    if self.zh {
+                        "索引状态"
+                    } else {
+                        "Index Status"
+                    },
+                    body,
+                    self.zh,
+                ));
             }
             ("Index", "Force Rebuild") => {
                 self.resync_search();
                 self.apply_host_tick();
-                self.status = "index · refresh requested".into();
+                self.dialogs.show(DialogRequest::info(
+                    if self.zh {
+                        "重建索引"
+                    } else {
+                        "Force Rebuild"
+                    },
+                    if self.zh {
+                        "gozd 尚未暴露重建索引 API。\n已刷新当前查询；请在 gozd 服务侧触发重建后再搜。"
+                    } else {
+                        "gozd does not expose a rebuild API yet.\nCurrent query was refreshed; trigger rebuild on the gozd side, then search again."
+                    },
+                    self.zh,
+                ));
             }
             ("Help", "Search Syntax") => {
-                self.status =
-                    "syntax · space=AND · | =OR · ! =NOT · ext:rs · folder: · path:C:\\".into();
+                self.dialogs.show(DialogRequest::info(
+                    if self.zh {
+                        "搜索语法"
+                    } else {
+                        "Search Syntax"
+                    },
+                    if self.zh {
+                        "space = AND\n| = OR\n! = NOT\next:rs;toml\nfolder:\npath:C:\\code\nsize:>1mb\ndatemodified:today\nAa = 区分大小写 · Path = 匹配完整路径"
+                    } else {
+                        "space = AND\n| = OR\n! = NOT\next:rs;toml\nfolder:\npath:C:\\code\nsize:>1mb\ndatemodified:today\nAa = match case · Path = match full path"
+                    },
+                    self.zh,
+                ));
             }
             ("Help", "About goz-gui...") | ("Help", "About") => {
                 self.dialogs.show(DialogRequest::about(self.zh));
@@ -1100,6 +1154,23 @@ mod tests {
         assert!(!st.dialogs.is_open());
         assert!(st.pending_confirm.is_none());
         assert_eq!(st.status, "cancelled");
+    }
+
+    #[test]
+    fn invert_selection_flips_rows() {
+        let host = Host::with_config(HostConfig {
+            data_source: DataSourceKind::Stub,
+            ..HostConfig::default()
+        });
+        let mut st = AppState::new(host);
+        let n = st.snapshot.results.len();
+        assert!(n >= 2);
+        st.select_result(Some(0));
+        st.invert_selection();
+        assert!(!st.results_table.selection.contains(0));
+        assert_eq!(st.results_table.selection.indices().len(), n - 1);
+        st.run_menu_command("Help", "Search Syntax");
+        assert!(st.dialogs.is_open());
     }
 
     #[test]

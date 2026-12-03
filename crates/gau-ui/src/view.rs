@@ -462,7 +462,6 @@ impl Desktop {
         match name {
             "File" => &["Open", "Open Path", "Delete", "Export...", "Exit"],
             "Edit" => &[
-                "Cut",
                 "Copy",
                 "Copy Name",
                 "Paste",
@@ -1061,6 +1060,21 @@ impl Desktop {
         let mut row_area = div().id("thumb-area").flex().flex_1().min_h(px(0.));
         row_area = row_area.child(grid.flex_1());
         if let Some(m) = bar {
+            let track_h = viewport_h;
+            let content_for_bar = content_h;
+            let track_top = TITLEBAR_HEIGHT
+                + 22.0
+                + dimension_f32("toolbarHeight")
+                + if self.state.search_chrome.show_filter_bar {
+                    26.0
+                } else {
+                    0.0
+                }
+                + if self.state.search_chrome.find_bar.visible {
+                    28.0
+                } else {
+                    0.0
+                };
             row_area = row_area.child(
                 div()
                     .id("thumb-scroll")
@@ -1068,6 +1082,23 @@ impl Desktop {
                     .h_full()
                     .relative()
                     .bg(gpui_rgba(p.layer))
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |this, ev: &MouseDownEvent, _, cx| {
+                            let y = (f32::from(ev.position.y) - track_top).clamp(0.0, track_h);
+                            this.state.results_table.scroll_y =
+                                ScrollbarMetrics::scroll_from_thumb_y(
+                                    y,
+                                    content_for_bar,
+                                    track_h,
+                                    track_h,
+                                );
+                            this.state
+                                .regions
+                                .invalidate(RegionKind::TableBody, "scroll-click");
+                            cx.notify();
+                        }),
+                    )
                     .child(
                         div()
                             .id("thumb-thumb")
@@ -1300,6 +1331,21 @@ impl Desktop {
         let mut row_area = div().id("row-area").flex().flex_1().min_h(px(0.));
         row_area = row_area.child(list.flex_1());
         if let Some(m) = bar {
+            let track_h = viewport_h;
+            let track_top = TITLEBAR_HEIGHT
+                + 22.0
+                + dimension_f32("toolbarHeight")
+                + if self.state.search_chrome.show_filter_bar {
+                    26.0
+                } else {
+                    0.0
+                }
+                + if self.state.search_chrome.find_bar.visible {
+                    28.0
+                } else {
+                    0.0
+                }
+                + dimension_f32("resultHeaderHeight");
             row_area = row_area.child(
                 div()
                     .id("scrollbar")
@@ -1307,6 +1353,21 @@ impl Desktop {
                     .h_full()
                     .relative()
                     .bg(gpui_rgba(p.layer))
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(move |this, ev: &MouseDownEvent, _, cx| {
+                            let y = (f32::from(ev.position.y) - track_top).clamp(0.0, track_h);
+                            let total = this.state.snapshot.results.len();
+                            let content = total as f32 * this.state.results_table.row_height;
+                            let view = this.state.results_table.viewport_height;
+                            this.state.results_table.scroll_y =
+                                ScrollbarMetrics::scroll_from_thumb_y(y, content, view, track_h);
+                            this.state
+                                .regions
+                                .invalidate(RegionKind::TableBody, "scroll-click");
+                            cx.notify();
+                        }),
+                    )
                     .child(
                         div()
                             .id("thumb")
