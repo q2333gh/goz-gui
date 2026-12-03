@@ -17,6 +17,7 @@ pub enum LeftDock {
 pub enum ResultsView {
     #[default]
     Details,
+    List,
     Thumbnails,
 }
 
@@ -83,6 +84,7 @@ pub enum ResultAction {
     CopyName,
     CopyFullPath,
     Properties,
+    Rename,
     Delete,
 }
 
@@ -94,6 +96,7 @@ impl ResultAction {
             Self::CopyName => "Copy Name",
             Self::CopyFullPath => "Copy Full Path",
             Self::Properties => "Properties",
+            Self::Rename => "Rename",
             Self::Delete => "Delete",
         }
     }
@@ -105,6 +108,7 @@ impl ResultAction {
             Self::CopyName,
             Self::CopyFullPath,
             Self::Properties,
+            Self::Rename,
             Self::Delete,
         ]
     }
@@ -124,6 +128,9 @@ pub struct FindBar {
 pub struct SearchChrome {
     pub match_case: bool,
     pub match_path: bool,
+    pub match_whole_word: bool,
+    pub match_regex: bool,
+    pub match_content: bool,
     pub filter_idx: usize,
     pub history: Vec<String>,
     pub history_pos: Option<usize>,
@@ -146,6 +153,9 @@ impl Default for SearchChrome {
         Self {
             match_case: false,
             match_path: false,
+            match_whole_word: false,
+            match_regex: false,
+            match_content: false,
             filter_idx: 0,
             history: Vec::new(),
             history_pos: None,
@@ -223,13 +233,52 @@ impl SearchChrome {
     pub fn compose_query(&self, user: &str) -> String {
         let f = self.active_filter().search;
         let user = user.trim();
-        if f.is_empty() {
+        let base = if f.is_empty() {
             user.to_string()
         } else if user.is_empty() {
             f.to_string()
         } else {
             format!("{f} {user}")
+        };
+        rewrite_query_for_modes(
+            &base,
+            self.match_path,
+            self.match_whole_word,
+            self.match_regex,
+            self.match_content,
+        )
+    }
+
+    pub fn history_path(dir: &Path) -> std::path::PathBuf {
+        dir.join("Search History.csv")
+    }
+
+    pub fn load_history(dir: &Path) -> Vec<String> {
+        let Ok(text) = std::fs::read_to_string(Self::history_path(dir)) else {
+            return Vec::new();
+        };
+        text.lines()
+            .skip_while(|l| l.eq_ignore_ascii_case("Search") || l.eq_ignore_ascii_case("Query"))
+            .map(|l| l.trim().trim_matches('"').to_string())
+            .filter(|l| !l.is_empty())
+            .take(64)
+            .collect()
+    }
+
+    pub fn save_history(&self, dir: &Path) -> std::io::Result<()> {
+        std::fs::create_dir_all(dir)?;
+        let mut csv = String::from("Search\n");
+        for q in self.history.iter().take(64) {
+            csv.push('"');
+            csv.push_str(&q.replace('"', "\"\""));
+            csv.push('"');
+            csv.push('\n');
         }
+        std::fs::write(Self::history_path(dir), csv)
+    }
+
+    pub fn session_path(dir: &Path) -> std::path::PathBuf {
+        dir.join("session.json")
     }
 
     pub fn toggle_menu(&mut self, name: &'static str) {
@@ -509,17 +558,140 @@ pub fn delete_path(path: &str, permanent: bool) -> String {
     }
 }
 
+fn query_has_operator(q: &str) -> bool {
+    q.contains(':') || q.contains('|') || q.contains('!') || q.contains('<')
+}
+
 /// Match Path 开启时，尽量把普通词改写成 gozd/Everything 可匹配路径的查询。
 pub fn rewrite_query_for_match_path(query: &str, match_path: bool) -> String {
+    rewrite_query_for_modes(query, match_path, false, false, false)
+}
+
+/// 把工具栏开关改写成 Everything / goz 查询修饰符。
+pub fn rewrite_query_for_modes(
+    query: &str,
+    match_path: bool,
+    match_whole_word: bool,
+    match_regex: bool,
+    match_content: bool,
+) -> String {
+    let mut q = query.trim().to_string();
+    if q.is_empty() {
+        return q;
+    }
+    if query_has_operator(&q) {
+        return q;
+    }
+    // 由内向外叠修饰符：content / regex / ww / path。
+    if match_whole_word {
+        q = format!("ww:{q}");
+    }
+    if match_regex {
+        q = format!("regex:{q}");
+    }
+    if match_content {
+        q = format!("content:{q}");
+    }
+    if match_path {
+        q = format!("path:{q}");
+    }
+    q
+}
+
+/// 文件重命名（同目录）。
+pub fn rename_path(path: &str, new_name: &str) -> String {
+    let new_name = new_name.trim();
+    if new_name.is_empty() {
+        return "rename · empty name".into();
+    }
+    if new_name.contains('/') || new_name.contains('\\') {
+        return "rename · name must not contain path separators".into();
+    }
+    let p = Path::new(path);
+    let Some(parent) = p.parent() else {
+        return format!("rename · missing parent · {path}");
+    };
+    let dest = parent.join(new_name);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        use std::process::Command;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        let script = format!(
+            "Rename-Item -LiteralPath '{}' -NewName '{}' -ErrorAction Stop",
+            ps_single_quote(path),
+            ps_single_quote(new_name)
+        );
+        match Command::new("powershell")
+            .args(["-NoProfile", "-WindowStyle", "Hidden", "-Command", &script])
+            .creation_flags(CREATE_NO_WINDOW)
+            .status()
+        {
+            Ok(st) if st.success() => format!("renamed · {}", dest.display()),
+            Ok(st) => format!("rename failed · exit {} · {path}", st.code().unwrap_or(-1)),
+            Err(e) => format!("rename error · {e}"),
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        match std::fs::rename(path, &dest) {
+            Ok(()) => format!("renamed · {}", dest.display()),
+            Err(e) => format!("rename error · {e}"),
+        }
+    }
+}
+
+/// Find 高亮：把 `name` 按查询切成 (text, highlight) 片段。
+pub fn highlight_spans(name: &str, query: &str, match_case: bool) -> Vec<(String, bool)> {
     let q = query.trim();
-    if !match_path || q.is_empty() {
-        return q.to_string();
+    if q.is_empty() {
+        return vec![(name.to_string(), false)];
     }
-    // 已有修饰符 / 运算符则原样交给引擎。
-    if q.contains(':') || q.contains('|') || q.contains('!') || q.contains('<') {
-        return q.to_string();
+    let (hay, needle) = if match_case {
+        (name.to_string(), q.to_string())
+    } else {
+        (name.to_ascii_lowercase(), q.to_ascii_lowercase())
+    };
+    let mut out = Vec::new();
+    let mut rest_name = name;
+    let mut rest_hay = hay.as_str();
+    while let Some(pos) = rest_hay.find(needle.as_str()) {
+        if pos > 0 {
+            out.push((rest_name[..pos].to_string(), false));
+        }
+        let end = pos + needle.len();
+        out.push((rest_name[pos..end].to_string(), true));
+        rest_name = &rest_name[end..];
+        rest_hay = &rest_hay[end..];
     }
-    format!("path:{q}")
+    if !rest_name.is_empty() || out.is_empty() {
+        out.push((rest_name.to_string(), false));
+    }
+    out
+}
+
+/// 简易整词匹配（字母数字与 `_` 为词字符）。
+pub fn whole_word_contains(hay: &str, needle: &str) -> bool {
+    if needle.is_empty() {
+        return true;
+    }
+    let is_word = |c: char| c.is_ascii_alphanumeric() || c == '_';
+    let bytes = hay.as_bytes();
+    let n = needle.as_bytes();
+    let mut i = 0;
+    while i + n.len() <= bytes.len() {
+        if &bytes[i..i + n.len()] == n {
+            let left_ok = i == 0 || !is_word(hay[i - 1..].chars().next().unwrap_or(' '));
+            let right_idx = i + n.len();
+            let right_ok =
+                right_idx >= hay.len() || !is_word(hay[right_idx..].chars().next().unwrap_or(' '));
+            if left_ok && right_ok {
+                return true;
+            }
+        }
+        i += 1;
+    }
+    false
 }
 
 /// Unix ms → `YYYY-MM-DD HH:MM`（本地近似用 UTC 显示，避免 chrono 依赖）。
@@ -577,6 +749,18 @@ mod tests {
         assert_eq!(rewrite_query_for_match_path("foo", true), "path:foo");
         assert_eq!(rewrite_query_for_match_path("ext:rs", true), "ext:rs");
         assert_eq!(rewrite_query_for_match_path("foo", false), "foo");
+        assert_eq!(
+            rewrite_query_for_modes("foo", false, true, false, false),
+            "ww:foo"
+        );
+        assert_eq!(
+            rewrite_query_for_modes("foo", true, false, true, false),
+            "path:regex:foo"
+        );
+        assert!(whole_word_contains("ever.txt", "ever"));
+        assert!(!whole_word_contains("forever.txt", "ever"));
+        let spans = highlight_spans("theme.json", "theme", false);
+        assert!(spans.iter().any(|(_, hi)| *hi));
     }
 
     #[test]

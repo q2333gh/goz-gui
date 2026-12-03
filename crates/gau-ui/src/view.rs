@@ -5,16 +5,18 @@ use std::path::Path;
 use gau_host::{format_modified_ms, format_size, DataSourceKind, SortColumn, UI_TICK};
 use gpui::{
     div, prelude::*, px, rgb, svg, App, Application, Bounds, Context, FocusHandle, FontWeight,
-    InteractiveElement, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, ParentElement,
-    ScrollWheelEvent, SharedString, Styled, Timer, Window, WindowBounds, WindowHandle,
-    WindowOptions,
+    InteractiveElement, IntoElement, KeyDownEvent, MouseButton, MouseDownEvent, MouseMoveEvent,
+    MouseUpEvent, ParentElement, ScrollWheelEvent, SharedString, Styled, Timer, Window,
+    WindowBounds, WindowHandle, WindowOptions,
 };
 
 use crate::assets::Assets;
 use crate::caption::{CaptionButton, TITLEBAR_HEIGHT};
 use crate::chrome::{
-    type_label, BuiltinFilter, LeftDock, ResultAction, ResultsView, BUILTIN_FILTERS, MENU_BAR,
+    highlight_spans, type_label, BuiltinFilter, LeftDock, ResultAction, ResultsView,
+    BUILTIN_FILTERS, MENU_BAR,
 };
+use crate::dialogs::DialogKind;
 use crate::dialogs::{DialogOutcome, DialogRequest};
 use crate::i18n::LocalePref;
 use crate::nav::Page;
@@ -75,6 +77,25 @@ impl Desktop {
                 self.state.finish_dialog(DialogOutcome::Confirmed);
                 cx.notify();
                 return;
+            }
+            if self.state.dialogs.is_prompt() {
+                if key.eq_ignore_ascii_case("backspace") {
+                    if let Some(s) = self.state.dialogs.prompt_input_mut() {
+                        s.pop();
+                    }
+                    cx.notify();
+                    return;
+                }
+                if let Some(ch) = ev.keystroke.key_char.as_deref() {
+                    if let Some(s) = self.state.dialogs.prompt_input_mut() {
+                        for c in ch.chars() {
+                            if !c.is_control() {
+                                s.push(c);
+                            }
+                        }
+                    }
+                    cx.notify();
+                }
             }
             return;
         }
@@ -141,6 +162,12 @@ impl Desktop {
 
         if key.eq_ignore_ascii_case("delete") {
             self.state.request_delete_selection(mods.shift);
+            cx.notify();
+            return;
+        }
+
+        if key.eq_ignore_ascii_case("f2") {
+            self.state.request_rename_selection();
             cx.notify();
             return;
         }
@@ -333,6 +360,41 @@ impl Render for Desktop {
             .on_key_down(cx.listener(|this, ev: &KeyDownEvent, _, cx| {
                 this.handle_key(ev, cx);
             }))
+            .on_mouse_move(cx.listener(|this, ev: &MouseMoveEvent, _, cx| {
+                if this.state.results_table.scrollbar_drag_offset.is_some() {
+                    let track_h = this.state.results_table.viewport_height;
+                    let total = this.state.snapshot.results.len();
+                    let content = match this.state.search_chrome.results_view {
+                        ResultsView::Thumbnails => {
+                            let rows = total.div_ceil(6).max(1) as f32;
+                            rows * (88.0 + 8.0)
+                        }
+                        _ => total as f32 * this.state.results_table.row_height,
+                    };
+                    let y = f32::from(ev.position.y);
+                    this.state.results_table.scroll_y = ScrollbarMetrics::scroll_from_thumb_y(
+                        y % track_h.max(1.0),
+                        content,
+                        track_h,
+                        track_h,
+                    );
+                    cx.notify();
+                }
+            }))
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|this, _: &MouseUpEvent, _, cx| {
+                    if this
+                        .state
+                        .results_table
+                        .scrollbar_drag_offset
+                        .take()
+                        .is_some()
+                    {
+                        cx.notify();
+                    }
+                }),
+            )
             .child(self.render_caption(p, cx))
             .child(self.render_menu_bar(p, cx))
             .child(self.render_toolbar(p, cx))
@@ -433,13 +495,15 @@ impl Desktop {
                 cx.listener(move |this, _, window, cx| {
                     match btn {
                         CaptionButton::Close => {
+                            this.state.persist_session();
                             this.state.tray.apply(crate::tray::TrayAction::Quit);
                             this.state.status = "exit".into();
                             window.remove_window();
                         }
                         CaptionButton::Minimize => {
                             this.state.tray.apply(crate::tray::TrayAction::Hide);
-                            this.state.status = "minimized".into();
+                            this.state.status =
+                                "minimized · tray icon not available in this build".into();
                             window.minimize_window();
                         }
                         CaptionButton::Maximize => {
@@ -460,7 +524,7 @@ impl Desktop {
 
     fn menu_items(name: &str) -> &'static [&'static str] {
         match name {
-            "File" => &["Open", "Open Path", "Delete", "Export...", "Exit"],
+            "File" => &["Open", "Open Path", "Rename", "Delete", "Export...", "Exit"],
             "Edit" => &[
                 "Copy",
                 "Copy Name",
@@ -469,9 +533,17 @@ impl Desktop {
                 "Invert Selection",
                 "Find...",
             ],
-            "Search" => &["Match Case", "Match Path", "Advanced Search..."],
+            "Search" => &[
+                "Match Case",
+                "Match Path",
+                "Match Whole Word",
+                "Regex",
+                "Match Content",
+                "Advanced Search...",
+            ],
             "View" => &[
                 "Details",
+                "List",
                 "Thumbnails",
                 "Preview",
                 "Filter Bar",
@@ -748,6 +820,30 @@ impl Desktop {
                 |this, _| this.state.toggle_match_path(),
             ))
             .child(self.tool_btn(
+                "match-ww",
+                "Ww",
+                self.state.search_chrome.match_whole_word,
+                p,
+                cx,
+                |this, _| this.state.toggle_match_whole_word(),
+            ))
+            .child(self.tool_btn(
+                "match-regex",
+                ".*",
+                self.state.search_chrome.match_regex,
+                p,
+                cx,
+                |this, _| this.state.toggle_match_regex(),
+            ))
+            .child(self.tool_btn(
+                "match-content",
+                "Cont",
+                self.state.search_chrome.match_content,
+                p,
+                cx,
+                |this, _| this.state.toggle_match_content(),
+            ))
+            .child(self.tool_btn(
                 "theme-btn",
                 self.state.tr("toolbar.theme"),
                 false,
@@ -964,10 +1060,160 @@ impl Desktop {
     }
 
     fn render_results(&self, p: Palette, cx: &mut Context<Self>) -> impl IntoElement {
-        if self.state.search_chrome.results_view == ResultsView::Thumbnails {
-            return self.render_thumbnails(p, cx).into_any_element();
+        match self.state.search_chrome.results_view {
+            ResultsView::Thumbnails => self.render_thumbnails(p, cx).into_any_element(),
+            ResultsView::List => self.render_list_view(p, cx).into_any_element(),
+            ResultsView::Details => self.render_details(p, cx).into_any_element(),
         }
-        self.render_details(p, cx).into_any_element()
+    }
+
+    fn render_list_view(&self, p: Palette, cx: &mut Context<Self>) -> impl IntoElement {
+        // List = Name + Path only，行高与 Details 相同。
+        let total = self.state.snapshot.results.len();
+        let win = self.state.results_table.window(total);
+        let content_h = total as f32 * self.state.results_table.row_height;
+        let viewport_h = self.state.results_table.viewport_height;
+        let scroll_y = self.state.results_table.scroll_y;
+        let bar = ScrollbarMetrics::compute(content_h, viewport_h, scroll_y, viewport_h);
+        let mut list = div()
+            .id("result-list")
+            .flex_1()
+            .flex()
+            .flex_col()
+            .overflow_hidden();
+        for idx in win.first..win.end() {
+            if let Some(row) = self.state.snapshot.results.get(idx) {
+                let selected = self.state.results_table.selection.contains(idx);
+                let name = row.name.clone();
+                let path = row.path.clone();
+                let row_h = self.state.results_table.row_height;
+                list = list.child(
+                    div()
+                        .id(("list-row", idx))
+                        .h(px(row_h))
+                        .w_full()
+                        .px(px(8.))
+                        .flex()
+                        .items_center()
+                        .gap(px(12.))
+                        .text_size(px(11.))
+                        .bg(gpui_rgba(if selected { p.selected } else { p.window_bg }))
+                        .hover(|s| s.bg(gpui_rgba(p.hover)))
+                        .child(
+                            div()
+                                .w(px(220.))
+                                .truncate()
+                                .text_color(gpui_rgba(p.ink))
+                                .child(name),
+                        )
+                        .child(
+                            div()
+                                .flex_1()
+                                .truncate()
+                                .text_color(gpui_rgba(p.ink_2))
+                                .child(path),
+                        )
+                        .on_mouse_down(
+                            MouseButton::Left,
+                            cx.listener(move |this, _, _, cx| {
+                                this.state.click_result_row(idx);
+                                cx.notify();
+                            }),
+                        )
+                        .on_mouse_down(
+                            MouseButton::Right,
+                            cx.listener(move |this, ev: &MouseDownEvent, _, cx| {
+                                this.state.select_result(Some(idx));
+                                this.state.search_chrome.open_context_at(
+                                    idx,
+                                    f32::from(ev.position.x),
+                                    f32::from(ev.position.y),
+                                );
+                                cx.notify();
+                            }),
+                        ),
+                );
+            }
+        }
+        let mut area = div().id("list-area").flex().flex_1().min_h(px(0.));
+        area = area.child(list.flex_1());
+        if let Some(m) = bar {
+            area = area.child(self.render_scrollbar_track(p, cx, m, viewport_h, content_h, false));
+        }
+        div()
+            .id("results-list")
+            .flex_1()
+            .flex()
+            .flex_col()
+            .min_h(px(0.))
+            .child(area)
+            .on_scroll_wheel(cx.listener(|this, ev: &ScrollWheelEvent, _, cx| {
+                if !this.state.results_table.scroll_isolate.isolate_vertical {
+                    return;
+                }
+                let dy = f32::from(ev.delta.pixel_delta(px(1.)).y);
+                let total = this.state.snapshot.results.len();
+                this.state.results_table.scroll_by(-dy, total);
+                cx.notify();
+            }))
+    }
+
+    fn render_scrollbar_track(
+        &self,
+        p: Palette,
+        cx: &mut Context<Self>,
+        m: ScrollbarMetrics,
+        track_h: f32,
+        content_h: f32,
+        include_header: bool,
+    ) -> impl IntoElement {
+        let track_top = TITLEBAR_HEIGHT
+            + 22.0
+            + dimension_f32("toolbarHeight")
+            + if self.state.search_chrome.show_filter_bar {
+                26.0
+            } else {
+                0.0
+            }
+            + if self.state.search_chrome.find_bar.visible {
+                28.0
+            } else {
+                0.0
+            }
+            + if include_header {
+                dimension_f32("resultHeaderHeight")
+            } else {
+                0.0
+            };
+        div()
+            .id("scrollbar")
+            .w(px(ScrollbarMetrics::WIDTH))
+            .h_full()
+            .relative()
+            .bg(gpui_rgba(p.layer))
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this, ev: &MouseDownEvent, _, cx| {
+                    let y = (f32::from(ev.position.y) - track_top).clamp(0.0, track_h);
+                    let view = this.state.results_table.viewport_height;
+                    this.state.results_table.scroll_y =
+                        ScrollbarMetrics::scroll_from_thumb_y(y, content_h, view, track_h);
+                    this.state.results_table.scrollbar_drag_offset =
+                        Some(f32::from(ev.position.y) - (track_top + y));
+                    cx.notify();
+                }),
+            )
+            .child(
+                div()
+                    .id("thumb")
+                    .absolute()
+                    .top(px(m.thumb_y))
+                    .left(px(1.))
+                    .w(px(m.thumb_width - 2.))
+                    .h(px(m.thumb_height))
+                    .rounded(px(radius::CONTROL))
+                    .bg(gpui_rgba(p.stroke_strong)),
+            )
     }
 
     fn render_thumbnails(&self, p: Palette, cx: &mut Context<Self>) -> impl IntoElement {
@@ -1257,13 +1503,33 @@ impl Desktop {
                                 .text_color(gpui_rgba(p.ink_3))
                                 .child(if row.is_dir { "▸" } else { "·" }),
                         )
-                        .child(
-                            div()
-                                .w(px(name_w))
-                                .truncate()
-                                .text_color(gpui_rgba(if find_hi { p.accent } else { p.ink }))
-                                .child(name),
-                        )
+                        .child({
+                            let mut name_el = div().w(px(name_w)).truncate().flex().items_center();
+                            if find_hi {
+                                for (i, (piece, hi)) in highlight_spans(
+                                    &name,
+                                    &self.state.search_chrome.find_bar.query,
+                                    self.state.search_chrome.find_bar.match_case,
+                                )
+                                .into_iter()
+                                .enumerate()
+                                {
+                                    name_el = name_el.child(
+                                        div()
+                                            .id(("nh", idx * 32 + i))
+                                            .text_color(gpui_rgba(if hi {
+                                                p.accent
+                                            } else {
+                                                p.ink
+                                            }))
+                                            .child(piece),
+                                    );
+                                }
+                            } else {
+                                name_el = name_el.text_color(gpui_rgba(p.ink)).child(name);
+                            }
+                            name_el
+                        })
                         .child(
                             div()
                                 .w(px(ext_w))
@@ -1463,8 +1729,32 @@ impl Desktop {
                         }),
                     ),
             )
-            .child(div().id("h-ext").w(px(ext_w)).child("Extension"))
-            .child(div().id("h-type").w(px(type_w)).child("Type"))
+            .child(
+                div()
+                    .id("h-ext")
+                    .w(px(ext_w))
+                    .child(format!("Extension{}", mark(SortColumn::Extension)))
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|this, _, _, cx| {
+                            this.state.set_sort(SortColumn::Extension);
+                            cx.notify();
+                        }),
+                    ),
+            )
+            .child(
+                div()
+                    .id("h-type")
+                    .w(px(type_w))
+                    .child(format!("Type{}", mark(SortColumn::Type)))
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|this, _, _, cx| {
+                            this.state.set_sort(SortColumn::Type);
+                            cx.notify();
+                        }),
+                    ),
+            )
             .child(
                 div()
                     .id("h-path")
@@ -1835,6 +2125,12 @@ impl Desktop {
                     let next = !this.state.settings.hotkey_enabled;
                     this.state.settings.set_hotkey_enabled(next);
                     this.state.apply_settings();
+                    this.state.status = if next {
+                        "hotkey · preference saved (OS RegisterHotKey not wired in GPUI build)"
+                            .into()
+                    } else {
+                        "hotkey · off".into()
+                    };
                 },
             ))
             .child(
@@ -1919,6 +2215,15 @@ impl Desktop {
         if self.state.search_chrome.match_path {
             indicators.push_str("Path ");
         }
+        if self.state.search_chrome.match_whole_word {
+            indicators.push_str("Ww ");
+        }
+        if self.state.search_chrome.match_regex {
+            indicators.push_str("Regex ");
+        }
+        if self.state.search_chrome.match_content {
+            indicators.push_str("Cont ");
+        }
         let filter = self.state.search_chrome.active_filter().name;
         if filter != "Everything" {
             indicators.push_str(filter);
@@ -1948,7 +2253,7 @@ impl Desktop {
                 self.state.snapshot.source_detail
             )
         };
-        let details = self.state.search_chrome.results_view == ResultsView::Details;
+        let view = self.state.search_chrome.results_view;
         div()
             .id("status")
             .h(px(22.))
@@ -1973,7 +2278,11 @@ impl Desktop {
                     .id("view-details")
                     .px(px(6.))
                     .rounded(px(radius::CONTROL))
-                    .bg(gpui_rgba(if details { p.selected } else { p.control }))
+                    .bg(gpui_rgba(if view == ResultsView::Details {
+                        p.selected
+                    } else {
+                        p.control
+                    }))
                     .child("Details")
                     .on_mouse_down(
                         MouseButton::Left,
@@ -1985,10 +2294,33 @@ impl Desktop {
             )
             .child(
                 div()
+                    .id("view-list")
+                    .px(px(6.))
+                    .rounded(px(radius::CONTROL))
+                    .bg(gpui_rgba(if view == ResultsView::List {
+                        p.selected
+                    } else {
+                        p.control
+                    }))
+                    .child("List")
+                    .on_mouse_down(
+                        MouseButton::Left,
+                        cx.listener(|this, _, _, cx| {
+                            this.state.set_results_view(ResultsView::List);
+                            cx.notify();
+                        }),
+                    ),
+            )
+            .child(
+                div()
                     .id("view-thumbs")
                     .px(px(6.))
                     .rounded(px(radius::CONTROL))
-                    .bg(gpui_rgba(if !details { p.selected } else { p.control }))
+                    .bg(gpui_rgba(if view == ResultsView::Thumbnails {
+                        p.selected
+                    } else {
+                        p.control
+                    }))
                     .child("Thumbs")
                     .on_mouse_down(
                         MouseButton::Left,
@@ -2071,7 +2403,43 @@ impl Desktop {
         let body = dlg.body.clone();
         let confirm = dlg.confirm_label.clone();
         let cancel = dlg.cancel_label.clone();
+        let prompt = dlg.input.clone();
+        let is_prompt = dlg.kind == DialogKind::Prompt;
         let presence = self.state.dialogs.presence();
+        let mut panel = div()
+            .id("dialog")
+            .w(px(360.))
+            .p(px(20.))
+            .rounded(px(radius::LG))
+            .bg(gpui_rgba(p.layer_strong))
+            .border_1()
+            .border_color(gpui_rgba(p.stroke_strong))
+            .opacity(0.85 + 0.15 * presence)
+            .flex()
+            .flex_col()
+            .gap(px(12.))
+            .child(
+                div()
+                    .text_size(px(16.))
+                    .font_weight(FontWeight::SEMIBOLD)
+                    .child(title),
+            )
+            .child(div().text_color(gpui_rgba(p.ink_2)).child(body));
+        if is_prompt {
+            panel = panel.child(
+                div()
+                    .id("dlg-input")
+                    .h(px(28.))
+                    .px(px(10.))
+                    .rounded(px(radius::CONTROL))
+                    .border_1()
+                    .border_color(gpui_rgba(p.accent))
+                    .bg(gpui_rgba(p.control))
+                    .flex()
+                    .items_center()
+                    .child(SharedString::from(prompt.unwrap_or_default())),
+            );
+        }
         Some(
             div()
                 .id("dialog-scrim")
@@ -2090,69 +2458,50 @@ impl Desktop {
                     a: 0.35 * presence,
                 })
                 .child(
-                    div()
-                        .id("dialog")
-                        .w(px(360.))
-                        .p(px(20.))
-                        .rounded(px(radius::LG))
-                        .bg(gpui_rgba(p.layer_strong))
-                        .border_1()
-                        .border_color(gpui_rgba(p.stroke_strong))
-                        .opacity(0.85 + 0.15 * presence)
-                        .flex()
-                        .flex_col()
-                        .gap(px(12.))
-                        .child(
-                            div()
-                                .text_size(px(16.))
-                                .font_weight(FontWeight::SEMIBOLD)
-                                .child(title),
-                        )
-                        .child(div().text_color(gpui_rgba(p.ink_2)).child(body))
-                        .child(
-                            div()
-                                .flex()
-                                .gap(px(8.))
-                                .justify_end()
-                                .child(if cancel.is_empty() {
-                                    div().into_any_element()
-                                } else {
-                                    div()
-                                        .id("dlg-cancel")
-                                        .px(px(12.))
-                                        .py(px(6.))
-                                        .rounded(px(radius::CONTROL))
-                                        .bg(gpui_rgba(p.control))
-                                        .border_1()
-                                        .border_color(gpui_rgba(p.stroke))
-                                        .child(cancel)
-                                        .on_mouse_down(
-                                            MouseButton::Left,
-                                            cx.listener(|this, _, _, cx| {
-                                                this.state.finish_dialog(DialogOutcome::Cancelled);
-                                                cx.notify();
-                                            }),
-                                        )
-                                        .into_any_element()
-                                })
-                                .child(
-                                    div()
-                                        .id("dlg-ok")
-                                        .px(px(12.))
-                                        .py(px(6.))
-                                        .rounded(px(radius::CONTROL))
-                                        .bg(gpui_rgba(p.accent))
-                                        .text_color(gpui_rgba(p.on_accent))
-                                        .child(confirm)
-                                        .on_mouse_down(
-                                            MouseButton::Left,
-                                            cx.listener(|this, _, _, cx| {
-                                                this.state.finish_dialog(DialogOutcome::Confirmed);
-                                                cx.notify();
-                                            }),
-                                        ),
-                                ),
-                        ),
+                    panel.child(
+                        div()
+                            .flex()
+                            .gap(px(8.))
+                            .justify_end()
+                            .child(if cancel.is_empty() {
+                                div().into_any_element()
+                            } else {
+                                div()
+                                    .id("dlg-cancel")
+                                    .px(px(12.))
+                                    .py(px(6.))
+                                    .rounded(px(radius::CONTROL))
+                                    .bg(gpui_rgba(p.control))
+                                    .border_1()
+                                    .border_color(gpui_rgba(p.stroke))
+                                    .child(cancel)
+                                    .on_mouse_down(
+                                        MouseButton::Left,
+                                        cx.listener(|this, _, _, cx| {
+                                            this.state.finish_dialog(DialogOutcome::Cancelled);
+                                            cx.notify();
+                                        }),
+                                    )
+                                    .into_any_element()
+                            })
+                            .child(
+                                div()
+                                    .id("dlg-ok")
+                                    .px(px(12.))
+                                    .py(px(6.))
+                                    .rounded(px(radius::CONTROL))
+                                    .bg(gpui_rgba(p.accent))
+                                    .text_color(gpui_rgba(p.on_accent))
+                                    .child(confirm)
+                                    .on_mouse_down(
+                                        MouseButton::Left,
+                                        cx.listener(|this, _, _, cx| {
+                                            this.state.finish_dialog(DialogOutcome::Confirmed);
+                                            cx.notify();
+                                        }),
+                                    ),
+                            ),
+                    ),
                 ),
         )
     }
@@ -2312,6 +2661,7 @@ fn spawn_ticker(window: WindowHandle<Desktop>, cx: &mut App) {
                 if let Some(op) = desktop.state.pending_window_op.take() {
                     match op {
                         crate::state::WindowOp::Close => {
+                            desktop.state.persist_session();
                             win.remove_window();
                             return;
                         }

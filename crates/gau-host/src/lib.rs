@@ -62,6 +62,8 @@ pub enum SortColumn {
     Path,
     Size,
     Modified,
+    Extension,
+    Type,
 }
 
 impl SortColumn {
@@ -71,6 +73,8 @@ impl SortColumn {
             Self::Path => "path",
             Self::Size => "size",
             Self::Modified => "modified",
+            Self::Extension => "extension",
+            Self::Type => "type",
         }
     }
 
@@ -80,7 +84,39 @@ impl SortColumn {
             Self::Path => "Path",
             Self::Size => "Size",
             Self::Modified => "Date Modified",
+            Self::Extension => "Extension",
+            Self::Type => "Type",
         }
+    }
+}
+
+fn extension_of(name: &str, is_dir: bool) -> String {
+    if is_dir {
+        return String::new();
+    }
+    std::path::Path::new(name)
+        .extension()
+        .and_then(|s| s.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase()
+}
+
+fn type_label_of(name: &str, is_dir: bool) -> &'static str {
+    if is_dir {
+        return "File folder";
+    }
+    match extension_of(name, false).as_str() {
+        "rs" => "Rust Source",
+        "exe" | "msi" | "com" => "Application",
+        "dll" => "Dynamic Link Library",
+        "txt" | "md" | "log" => "Text Document",
+        "json" | "toml" | "yaml" | "yml" | "xml" => "Config",
+        "png" | "jpg" | "jpeg" | "gif" | "webp" | "bmp" => "Image",
+        "mp3" | "wav" | "flac" | "m4a" => "Audio",
+        "mp4" | "mkv" | "avi" | "webm" => "Video",
+        "zip" | "7z" | "rar" | "tar" | "gz" => "Compressed",
+        "pdf" | "doc" | "docx" => "Document",
+        _ => "File",
     }
 }
 
@@ -505,6 +541,74 @@ fn search_gozd(query: &str, match_case: bool, match_path: bool) -> Result<Vec<Re
     pipe::search_with_options(&q, match_case)
 }
 
+fn peel_prefix<'a>(q: &'a str, prefix: &str) -> Option<&'a str> {
+    let lower = q.to_ascii_lowercase();
+    if lower.starts_with(prefix) {
+        Some(&q[prefix.len()..])
+    } else {
+        None
+    }
+}
+
+fn peel_search_modifiers(raw: &str) -> (bool, bool, bool, bool, String) {
+    let mut path = false;
+    let mut whole = false;
+    let mut regex = false;
+    let mut content = false;
+    let mut q = raw.trim().to_string();
+    loop {
+        if let Some(rest) = peel_prefix(&q, "path:") {
+            path = true;
+            q = rest.to_string();
+            continue;
+        }
+        if let Some(rest) = peel_prefix(&q, "content:") {
+            content = true;
+            q = rest.to_string();
+            continue;
+        }
+        if let Some(rest) = peel_prefix(&q, "regex:") {
+            regex = true;
+            q = rest.to_string();
+            continue;
+        }
+        if let Some(rest) = peel_prefix(&q, "ww:")
+            .or_else(|| peel_prefix(&q, "wholeword:"))
+            .or_else(|| peel_prefix(&q, "whole-word:"))
+        {
+            whole = true;
+            q = rest.to_string();
+            continue;
+        }
+        break;
+    }
+    let _ = (regex, content); // stub：regex/content 近似为子串/文件名匹配
+    (path, whole, regex, content, q)
+}
+
+fn stub_whole_word(hay: &str, needle: &str) -> bool {
+    if needle.is_empty() {
+        return true;
+    }
+    let is_word = |c: char| c.is_ascii_alphanumeric() || c == '_';
+    let h = hay.as_bytes();
+    let n = needle.as_bytes();
+    let mut i = 0;
+    while i + n.len() <= h.len() {
+        if &h[i..i + n.len()] == n {
+            let left_ok = i == 0 || !is_word(hay[..i].chars().next_back().unwrap_or(' '));
+            let right = i + n.len();
+            let right_ok =
+                right >= hay.len() || !is_word(hay[right..].chars().next().unwrap_or(' '));
+            if left_ok && right_ok {
+                return true;
+            }
+        }
+        i += 1;
+    }
+    false
+}
+
 fn stub_search(query: &str, match_case: bool, match_path: bool) -> (Vec<ResultRow>, u64) {
     let started = Instant::now();
     let corpus: &[(&str, &str, u64, u64, bool)] = &[
@@ -643,7 +747,10 @@ fn stub_search(query: &str, match_case: bool, match_path: bool) -> (Vec<ResultRo
             false,
         ),
     ];
-    let raw = query.trim();
+    let (mod_path, mod_whole, _mod_regex, _mod_content, peeled) =
+        peel_search_modifiers(query.trim());
+    let use_path = match_path || mod_path;
+    let raw = peeled.trim();
     let mut folder_only = false;
     let mut exts: Vec<String> = Vec::new();
     let mut terms: Vec<String> = Vec::new();
@@ -689,7 +796,13 @@ fn stub_search(query: &str, match_case: bool, match_path: bool) -> (Vec<ResultRo
                         t.to_ascii_lowercase(),
                     )
                 };
-                if match_path {
+                if mod_whole {
+                    if use_path {
+                        stub_whole_word(&hay_path, &needle) || stub_whole_word(&hay_name, &needle)
+                    } else {
+                        stub_whole_word(&hay_name, &needle)
+                    }
+                } else if use_path {
                     hay_path.contains(&needle) || hay_name.contains(&needle)
                 } else {
                     hay_name.contains(&needle)
@@ -736,6 +849,12 @@ fn sort_rows(rows: &mut [ResultRow], sort: SortColumn, desc: bool) {
                 .cmp(&b.path.to_ascii_lowercase()),
             SortColumn::Size => a.size.cmp(&b.size),
             SortColumn::Modified => a.modified_ms.cmp(&b.modified_ms),
+            SortColumn::Extension => {
+                extension_of(&a.name, a.is_dir).cmp(&extension_of(&b.name, b.is_dir))
+            }
+            SortColumn::Type => {
+                type_label_of(&a.name, a.is_dir).cmp(type_label_of(&b.name, b.is_dir))
+            }
         };
         if desc {
             ord.reverse()

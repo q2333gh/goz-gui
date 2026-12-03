@@ -322,6 +322,8 @@ pub struct VirtualTableState {
     pub cell_values: CellValues,
     pub selection: SelectionModel,
     pub scroll_isolate: ScrollIsolate,
+    /// 滚动条拖拽：指针 y 与 thumb 中心的偏移（窗口坐标）。
+    pub scrollbar_drag_offset: Option<f32>,
     width_glides: HashMap<&'static str, WidthGlide>,
 }
 
@@ -336,6 +338,7 @@ impl Default for VirtualTableState {
             cell_values: CellValues::new(),
             selection: SelectionModel::default(),
             scroll_isolate: ScrollIsolate::default(),
+            scrollbar_drag_offset: None,
             width_glides: HashMap::new(),
         }
     }

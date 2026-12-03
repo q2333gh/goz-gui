@@ -7,8 +7,8 @@ use gau_host::{config_dir, settings_path, Host, SortColumn, UiSnapshot};
 use crate::a11y::A11yAnnouncer;
 use crate::caption::CaptionLayout;
 use crate::chrome::{
-    activate_path, copy_text_to_clipboard, delete_path, find_in_names, show_shell_properties,
-    LeftDock, ResultAction, ResultsView, SearchChrome, BUILTIN_FILTERS,
+    activate_path, copy_text_to_clipboard, delete_path, find_in_names, rename_path,
+    show_shell_properties, LeftDock, ResultAction, ResultsView, SearchChrome, BUILTIN_FILTERS,
 };
 use crate::dialogs::{DialogHost, DialogOutcome, DialogRequest};
 use crate::flyout::FlyoutHost;
@@ -23,6 +23,7 @@ use crate::theme::ThemeMode;
 use crate::tips::TipController;
 use crate::tray::TrayState;
 use crate::window_chrome::WindowChrome;
+use serde::{Deserialize, Serialize};
 
 #[derive(Clone)]
 pub struct AppState {
@@ -71,9 +72,24 @@ pub enum WindowOp {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum PendingConfirm {
     DeletePath { path: String, permanent: bool },
+    RenamePath { path: String },
     RemoveFolder { path: String },
     RemoveFilter { idx: usize },
     RemoveBookmark { idx: usize },
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+struct SessionState {
+    query: String,
+    match_case: bool,
+    match_path: bool,
+    match_whole_word: bool,
+    match_regex: bool,
+    match_content: bool,
+    results_view: String,
+    show_filter_bar: bool,
+    show_preview: bool,
+    show_status_bar: bool,
 }
 
 impl AppState {
@@ -95,11 +111,35 @@ impl AppState {
             &snapshot.query,
             snapshot.sort.as_str(),
         );
-        Self {
+        let mut search_chrome = SearchChrome {
+            history: SearchChrome::load_history(&dir),
+            ..Default::default()
+        };
+        if let Ok(text) = std::fs::read_to_string(SearchChrome::session_path(&dir)) {
+            if let Ok(session) = serde_json::from_str::<SessionState>(&text) {
+                search_chrome.match_case = session.match_case;
+                search_chrome.match_path = session.match_path;
+                search_chrome.match_whole_word = session.match_whole_word;
+                search_chrome.match_regex = session.match_regex;
+                search_chrome.match_content = session.match_content;
+                search_chrome.show_filter_bar = session.show_filter_bar;
+                search_chrome.show_preview = session.show_preview;
+                search_chrome.show_status_bar = session.show_status_bar;
+                search_chrome.results_view = match session.results_view.as_str() {
+                    "thumbnails" | "Thumbnails" => ResultsView::Thumbnails,
+                    "list" | "List" => ResultsView::List,
+                    _ => ResultsView::Details,
+                };
+                if !session.query.is_empty() {
+                    search.set_text(session.query);
+                }
+            }
+        }
+        let mut out = Self {
             page: Page::Search,
             theme,
             locale_pref,
-            draft_query: snapshot.query.clone(),
+            draft_query: search.text.clone(),
             search,
             tips: TipController::new(),
             caption: CaptionLayout::default(),
@@ -120,11 +160,43 @@ impl AppState {
             results_table,
             selected: None,
             status: "ready".into(),
-            search_chrome: SearchChrome::default(),
+            search_chrome,
             zh,
             last_row_click: None,
             pending_window_op: None,
             pending_confirm: None,
+        };
+        if !out.search.text.is_empty() {
+            let q = out.search.text.clone();
+            out.draft_query = q;
+            out.resync_search();
+            out.apply_host_tick();
+        }
+        out
+    }
+
+    pub fn persist_session(&self) {
+        let dir = config_dir();
+        let _ = self.search_chrome.save_history(&dir);
+        let session = SessionState {
+            query: self.search.text.clone(),
+            match_case: self.search_chrome.match_case,
+            match_path: self.search_chrome.match_path,
+            match_whole_word: self.search_chrome.match_whole_word,
+            match_regex: self.search_chrome.match_regex,
+            match_content: self.search_chrome.match_content,
+            results_view: match self.search_chrome.results_view {
+                ResultsView::Details => "details".into(),
+                ResultsView::List => "list".into(),
+                ResultsView::Thumbnails => "thumbnails".into(),
+            },
+            show_filter_bar: self.search_chrome.show_filter_bar,
+            show_preview: self.search_chrome.show_preview,
+            show_status_bar: self.search_chrome.show_status_bar,
+        };
+        if let Ok(text) = serde_json::to_string_pretty(&session) {
+            let _ = std::fs::create_dir_all(&dir);
+            let _ = std::fs::write(SearchChrome::session_path(&dir), text);
         }
     }
 
@@ -294,9 +366,11 @@ impl AppState {
         self.draft_query = q.to_string();
         self.search.set_text(q);
         self.search_chrome.push_history(q);
+        let _ = self.search_chrome.save_history(&config_dir());
         self.resync_search();
         self.regions.invalidate(RegionKind::Toolbar, "edit");
         self.apply_host_tick();
+        self.persist_session();
     }
 
     fn effective_query(&self) -> String {
@@ -413,6 +487,7 @@ impl AppState {
         self.regions.invalidate(RegionKind::Toolbar, "case");
         self.regions.invalidate(RegionKind::Status, "case");
         self.apply_host_tick();
+        self.persist_session();
     }
 
     pub fn toggle_match_path(&mut self) {
@@ -421,6 +496,39 @@ impl AppState {
         self.regions.invalidate(RegionKind::Toolbar, "path");
         self.regions.invalidate(RegionKind::Status, "path");
         self.apply_host_tick();
+        self.persist_session();
+    }
+
+    pub fn toggle_match_whole_word(&mut self) {
+        self.search_chrome.match_whole_word = !self.search_chrome.match_whole_word;
+        self.resync_search();
+        self.regions.invalidate(RegionKind::Toolbar, "ww");
+        self.regions.invalidate(RegionKind::Status, "ww");
+        self.apply_host_tick();
+        self.persist_session();
+    }
+
+    pub fn toggle_match_regex(&mut self) {
+        self.search_chrome.match_regex = !self.search_chrome.match_regex;
+        self.resync_search();
+        self.regions.invalidate(RegionKind::Toolbar, "regex");
+        self.regions.invalidate(RegionKind::Status, "regex");
+        self.apply_host_tick();
+        self.persist_session();
+    }
+
+    pub fn toggle_match_content(&mut self) {
+        self.search_chrome.match_content = !self.search_chrome.match_content;
+        self.resync_search();
+        self.regions.invalidate(RegionKind::Toolbar, "content");
+        self.regions.invalidate(RegionKind::Status, "content");
+        self.apply_host_tick();
+        self.status = if self.search_chrome.match_content {
+            "content · prefixed content: (gozd/client may scan files)".into()
+        } else {
+            "content · off".into()
+        };
+        self.persist_session();
     }
 
     pub fn set_filter_idx(&mut self, idx: usize) {
@@ -497,6 +605,10 @@ impl AppState {
             ResultAction::Properties => {
                 self.status = show_shell_properties(&row.path);
             }
+            ResultAction::Rename => {
+                self.request_rename_path(row.path, row.name);
+                return;
+            }
             ResultAction::Delete => {
                 self.request_delete_path(row.path, false);
                 return;
@@ -520,6 +632,29 @@ impl AppState {
         self.search_chrome.context_pos = None;
     }
 
+    pub fn request_rename_path(&mut self, path: String, current_name: String) {
+        self.pending_confirm = Some(PendingConfirm::RenamePath { path });
+        self.dialogs
+            .show(DialogRequest::prompt_rename(self.zh, &current_name));
+        self.search_chrome.context_row = None;
+        self.search_chrome.context_pos = None;
+    }
+
+    pub fn request_rename_selection(&mut self) {
+        let idx = self
+            .selected
+            .or(self.search_chrome.context_row)
+            .or(self.results_table.selection.primary);
+        let Some(i) = idx else {
+            self.status = "rename · no selection".into();
+            return;
+        };
+        let Some(row) = self.snapshot.results.get(i).cloned() else {
+            return;
+        };
+        self.request_rename_path(row.path, row.name);
+    }
+
     pub fn request_delete_selection(&mut self, permanent: bool) {
         let idx = self
             .selected
@@ -536,11 +671,12 @@ impl AppState {
     }
 
     pub fn finish_dialog(&mut self, outcome: DialogOutcome) {
-        self.dialogs.close(outcome);
+        let closed = self.dialogs.close(outcome);
+        let prompt = closed.and_then(|d| d.input);
         match outcome {
             DialogOutcome::Confirmed => {
                 if let Some(action) = self.pending_confirm.take() {
-                    self.run_pending_confirm(action);
+                    self.run_pending_confirm(action, prompt);
                 }
             }
             DialogOutcome::Cancelled | DialogOutcome::Dismissed => {
@@ -551,7 +687,7 @@ impl AppState {
         }
     }
 
-    fn run_pending_confirm(&mut self, action: PendingConfirm) {
+    fn run_pending_confirm(&mut self, action: PendingConfirm, prompt: Option<String>) {
         match action {
             PendingConfirm::DeletePath { path, permanent } => {
                 self.status = delete_path(&path, permanent);
@@ -570,6 +706,36 @@ impl AppState {
                 }
                 self.regions.invalidate(RegionKind::TableBody, "delete");
                 self.regions.invalidate(RegionKind::Status, "delete");
+            }
+            PendingConfirm::RenamePath { path } => {
+                let new_name = prompt.unwrap_or_default();
+                self.status = rename_path(&path, &new_name);
+                self.search_chrome.last_action = self.status.clone();
+                if self.status.starts_with("renamed") {
+                    if let Some(row) = self.snapshot.results.iter_mut().find(|r| r.path == path) {
+                        let parent = std::path::Path::new(&path)
+                            .parent()
+                            .map(|p| p.display().to_string())
+                            .unwrap_or_default();
+                        row.name = new_name.clone();
+                        row.path = if parent.is_empty() {
+                            new_name
+                        } else {
+                            format!(
+                                "{parent}{}{new_name}",
+                                if parent.ends_with('\\') || parent.ends_with('/') {
+                                    ""
+                                } else if parent.contains('\\') {
+                                    "\\"
+                                } else {
+                                    "/"
+                                }
+                            )
+                        };
+                    }
+                }
+                self.regions.invalidate(RegionKind::TableBody, "rename");
+                self.regions.invalidate(RegionKind::Status, "rename");
             }
             PendingConfirm::RemoveFolder { path } => {
                 self.folders.remove(&path);
@@ -710,6 +876,7 @@ impl AppState {
         self.status = format!("view · {view:?}");
         self.regions.invalidate(RegionKind::TableBody, "view");
         self.regions.invalidate(RegionKind::Status, "view");
+        self.persist_session();
     }
 
     pub fn select_all_results(&mut self) {
@@ -725,7 +892,8 @@ impl AppState {
 
     pub fn toggle_results_view(&mut self) {
         let next = match self.search_chrome.results_view {
-            ResultsView::Details => ResultsView::Thumbnails,
+            ResultsView::Details => ResultsView::List,
+            ResultsView::List => ResultsView::Thumbnails,
             ResultsView::Thumbnails => ResultsView::Details,
         };
         self.set_results_view(next);
@@ -806,12 +974,14 @@ impl AppState {
     pub fn run_menu_command(&mut self, menu: &str, item: &str) {
         match (menu, item) {
             ("File", "Exit") => {
+                self.persist_session();
                 self.tray.apply(crate::tray::TrayAction::Quit);
                 self.pending_window_op = Some(WindowOp::Close);
                 self.status = "exit".into();
             }
             ("File", "Open") => self.activate_selected(false),
             ("File", "Open Path") => self.activate_selected(true),
+            ("File", "Rename") => self.request_rename_selection(),
             ("File", "Delete") => self.request_delete_selection(false),
             ("File", "Export...") => {
                 let n = self.snapshot.results.len();
@@ -874,11 +1044,17 @@ impl AppState {
                 self.regions.invalidate(RegionKind::Status, "status-bar");
             }
             ("View", "Details") => self.set_results_view(ResultsView::Details),
+            ("View", "List") => self.set_results_view(ResultsView::List),
             ("View", "Thumbnails") | ("View", "Medium Thumbnails") => {
                 self.set_results_view(ResultsView::Thumbnails)
             }
             ("Search", "Match Case") => self.toggle_match_case(),
             ("Search", "Match Path") => self.toggle_match_path(),
+            ("Search", "Match Whole Word") | ("Search", "Whole Word") => {
+                self.toggle_match_whole_word()
+            }
+            ("Search", "Regex") | ("Search", "Match Regex") => self.toggle_match_regex(),
+            ("Search", "Match Content") | ("Search", "Content") => self.toggle_match_content(),
             ("Search", "Advanced Search...") => {
                 self.search.focused = true;
                 self.dialogs.show(DialogRequest::info(
@@ -898,6 +1074,21 @@ impl AppState {
             ("History", "Back") => self.history_back(),
             ("History", "Forward") => self.history_forward(),
             ("History", "Restore Previous Session") => {
+                let dir = config_dir();
+                if let Ok(text) = std::fs::read_to_string(SearchChrome::session_path(&dir)) {
+                    if let Ok(session) = serde_json::from_str::<SessionState>(&text) {
+                        if !session.query.is_empty() {
+                            self.search_chrome.match_case = session.match_case;
+                            self.search_chrome.match_path = session.match_path;
+                            self.search_chrome.match_whole_word = session.match_whole_word;
+                            self.search_chrome.match_regex = session.match_regex;
+                            self.search_chrome.match_content = session.match_content;
+                            self.submit_query(&session.query);
+                            self.status = "session restored".into();
+                            return;
+                        }
+                    }
+                }
                 if let Some(q) = self.search_chrome.history.first().cloned() {
                     self.submit_query(&q);
                 } else {
@@ -1171,6 +1362,28 @@ mod tests {
         assert_eq!(st.results_table.selection.indices().len(), n - 1);
         st.run_menu_command("Help", "Search Syntax");
         assert!(st.dialogs.is_open());
+    }
+
+    #[test]
+    fn search_modes_and_rename_prompt() {
+        let host = Host::with_config(HostConfig {
+            data_source: DataSourceKind::Stub,
+            ..HostConfig::default()
+        });
+        let mut st = AppState::new(host);
+        st.toggle_match_whole_word();
+        assert!(st.search_chrome.match_whole_word);
+        st.toggle_match_regex();
+        assert!(st.search_chrome.match_regex);
+        st.set_results_view(ResultsView::List);
+        assert_eq!(st.search_chrome.results_view, ResultsView::List);
+        st.select_result(Some(0));
+        let name = st.snapshot.results[0].name.clone();
+        let path = st.snapshot.results[0].path.clone();
+        st.request_rename_path(path, name);
+        assert!(st.dialogs.is_prompt());
+        st.finish_dialog(DialogOutcome::Cancelled);
+        assert_eq!(st.status, "cancelled");
     }
 
     #[test]
